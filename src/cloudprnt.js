@@ -279,6 +279,9 @@ export async function handleCloudPrnt(request, url, db, loadOrders, settings, ve
       // A malformed status report still gets an answer.
     }
     await noteSeen(db, status, venue);
+    // In local mode the kitchen board prints over the restaurant's own network; the printer's
+    // check-ins over the internet are still noted, but it gets no work from here.
+    if ((await printing(db, venue)).mode === 'local') return json({ jobReady: false });
     const token = await nextJob(db, venue);
     if (!token) return json({ jobReady: false });
     // Both the kitchen ticket and the customer receipt go as a picture if the printer takes one,
@@ -348,6 +351,71 @@ export async function handleCloudPrnt(request, url, db, loadOrders, settings, ve
   return new Response(null, { status: 405 });
 }
 
+// ---------- local printing from the kitchen board ----------
+// Lightspeed prints by sending the ticket straight to the printer over the restaurant's network.
+// Local mode does the same for website orders: the kitchen board (on an iPad on that network)
+// fetches the next ticket here as raw StarPRNT bytes and sends it to the printer itself
+// (Star WebPRNT, https://<printer>/StarWebPRNT/SendMessage). The internet is then only needed
+// for the order to reach the board, never for printing, so a dropped line can't leave the
+// printer stuck (Volcano, 20 and 21 November 2026).
+
+export const DEFAULT_PRINTER_ADDRESS = { street: '192.168.1.6', rooftop: '192.168.1.8' };
+
+// How this venue prints: 'cloud' (the printer checks in with the website) or 'local' (the board prints).
+export async function printing(db, venue = 'street') {
+  const [mode, address, local] = await Promise.all([
+    getSetting(db, pk(venue, 'print_mode'), 'cloud'),
+    getSetting(db, pk(venue, 'printer_address'), ''),
+    getSetting(db, pk(venue, 'local_print_seen'), null),
+  ]);
+  return {
+    mode: mode === 'local' ? 'local' : 'cloud',
+    address: String(address || DEFAULT_PRINTER_ADDRESS[venue === 'rooftop' ? 'rooftop' : 'street']),
+    local_last_seen: local ? local.at : null,
+    local_status: local ? local.status : '',
+    local_ok: local ? Boolean(local.ok) : null,
+  };
+}
+
+export async function setPrinting(db, venue, { mode, address }) {
+  if (mode !== undefined) await putSetting(db, pk(venue, 'print_mode'), mode === 'local' ? 'local' : 'cloud');
+  if (address !== undefined) {
+    const a = String(address || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (a && !/^[a-z0-9.-]{1,80}$/i.test(a)) throw new Error('That does not look like a printer address.');
+    await putSetting(db, pk(venue, 'printer_address'), a);
+  }
+}
+
+// The board says how its last send went. Kept the same way as the printer's own check-ins.
+export async function noteLocal(db, venue, { ok, status }) {
+  await putSetting(db, pk(venue, 'local_print_seen'), { at: Date.now(), ok: Boolean(ok), status: String(status || '').slice(0, 120) });
+}
+
+const base64 = (bytes) => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+// The next ticket or receipt for the board to print, as raw printer bytes. Null when nothing waits.
+export async function localJob(db, loadOrders, settings, venue = 'street') {
+  for (let i = 0; i < 5; i++) {
+    const token = await nextJob(db, venue);
+    if (!token) return { token: null };
+    const job = parseJob(token);
+    const [order] = await loadOrders(db, 'id = ?', [job.id]);
+    if (!order) {
+      // Never let a missing order block the queue.
+      await markPrinted(db, `${job.kind}:${job.id}`, venue);
+      continue;
+    }
+    const offset = settings.timezone_offset_minutes || 0;
+    const bytes = job.kind === 'r' ? receiptStarPrnt(order, offset) : kitchenStarPrnt(order, offset);
+    return { token, kind: job.kind, number: order.number, data: base64(bytes) };
+  }
+  return { token: null };
+}
+
 export async function printerStatus(db, venue = 'street') {
   const [seen, printed, since, lastGet] = await Promise.all([
     getSetting(db, pk(venue, 'cloudprnt_seen'), null),
@@ -361,5 +429,6 @@ export async function printerStatus(db, venue = 'street') {
     printed: printed.length,
     connected_since: since,
     last_job: lastGet,
+    ...(await printing(db, venue)),
   };
 }

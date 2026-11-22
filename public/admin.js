@@ -54,6 +54,8 @@ const fmtStamp = (sec) => new Date(sec * 1000).toLocaleString('en-US', { day: 'n
 
 const PRESETS = [
   { id: 'today', label: 'Today' },
+  // After midnight "today" is already the new day; the night just worked is "yesterday".
+  { id: 'yesterday', label: 'Yesterday' },
   { id: '7d', label: '7 days' },
   { id: '30d', label: '30 days' },
   { id: 'month', label: 'This month' },
@@ -65,6 +67,7 @@ function rangeFor(preset, custom = {}) {
   const monthStart = `${t.slice(0, 7)}-01`;
   switch (preset) {
     case 'today': return { from: t, to: t };
+    case 'yesterday': return { from: addDays(t, -1), to: addDays(t, -1) };
     case '30d': return { from: addDays(t, -29), to: t };
     case 'month': return { from: monthStart, to: t };
     case 'lastmonth': {
@@ -814,7 +817,22 @@ function settingsView() {
                 <input type="text" readonly value="${esc(p.url)}" data-select></label>`
               }
               <p><b>${!seen ? 'Not connected yet.' : ago <= 2 ? `Connected, last checked in at ${seen.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ })}.` : `Not heard from since ${fmtStamp(Math.round(p.last_seen / 1000))}. Is the printer on?`}</b>
-                ${p.last_status ? ` Printer says: ${esc(p.last_status)}.` : ''} Tickets printed: ${num(p.printed)}.</p></div>`
+                ${p.last_status ? ` Printer says: ${esc(p.last_status)}.` : ''} Tickets printed: ${num(p.printed)}.</p>
+              <h3 class="m-sub">How tickets get to the printer</h3>
+              <label class="m-choice"><input type="radio" name="print_mode" value="cloud" ${p.mode !== 'local' ? 'checked' : ''}> <span><b>Through the internet</b><small>The printer checks in with the website every few seconds (CloudPRNT). Needs the internet line to be up.</small></span></label>
+              <label class="m-choice"><input type="radio" name="print_mode" value="local" ${p.mode === 'local' ? 'checked' : ''}> <span><b>From the kitchen iPad, over the restaurant's network</b><small>The kitchen board sends each ticket straight to the printer, the way Lightspeed does. The internet is only needed for orders to arrive. Needs the printer's certificate on the iPad once.</small></span></label>
+              <label class="m-field">Printer address on the network <small>The printer's IP address, for example 192.168.1.6. Give the printer a fixed address in the router.</small>
+                <input type="text" id="printer_address" maxlength="80" autocomplete="off" inputmode="decimal" value="${esc(p.address || '')}"></label>
+              <div><button class="btn-s" type="button" data-printer-save>Save printing settings</button></div>
+              ${
+                p.mode === 'local'
+                  ? `<p class="muted">${
+                      p.local_last_seen
+                        ? `The kitchen board last ${p.local_ok ? 'reached' : 'tried'} the printer at ${new Date(p.local_last_seen).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ })}${p.local_status ? ` (${esc(p.local_status)})` : ''}.`
+                        : 'No kitchen board has printed locally yet. On the kitchen iPad, tap "Print from this screen" in the top bar.'
+                    }</p>`
+                  : ''
+              }</div>`
             : '<p class="m-empty">Printer status could not be loaded.</p>'
         }
       </section>
@@ -1093,6 +1111,16 @@ app.addEventListener('click', async (event) => {
     return render();
   }
   if ('reportSend' in el.dataset) return save(() => api('/api/admin/report', { method: 'POST', body: {} }), 'Report sent');
+  if ('printerSave' in el.dataset) {
+    const mode = app.querySelector('input[name="print_mode"]:checked')?.value || 'cloud';
+    const address = app.querySelector('#printer_address')?.value || '';
+    const ok = await save(() => api('/api/admin/printer', { method: 'PUT', body: { venue: state.venue, mode, address } }), mode === 'local' ? 'Saved. Now switch on "Print from this screen" on the kitchen iPad' : 'Saved. The printer prints through the internet again');
+    if (ok) {
+      state.printer = await api('/api/admin/printer').catch(() => state.printer);
+      render();
+    }
+    return;
+  }
   if (el.dataset.restore) {
     if (await save(() => api(`/api/admin/items/${el.dataset.restore}`, { method: 'PATCH', body: { archived: false } }), 'Back on the menu')) await reloadMenu();
     return;

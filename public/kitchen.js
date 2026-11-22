@@ -30,6 +30,10 @@ const COLUMNS = [
   { status: 'ready', title: 'Ready for pickup', empty: 'Nothing waiting for pickup.', next: 'done', action: 'Picked up', back: 'preparing' },
 ];
 const state = { data: null, seen: null, fresh: new Set(), confirmCancel: null, offline: false, sound: store.get('volcano_sound', true), doneOpen: false, blocked: false };
+// Local printing (the Lightspeed way): this screen sends tickets to the printer over the restaurant's
+// own network. Only one screen per kitchen should have it on, or tickets print twice.
+const LOCAL_KEY = `volcano_local_print_${VENUE}`;
+const local = { on: store.get(LOCAL_KEY, false), busy: false, ok: null, error: '', checkedAt: 0, printed: 0 };
 let unlocked = false; // the alarm has been played once after a tap
 
 // The alarm: loud, and it keeps ringing until every new order has been started.
@@ -197,6 +201,13 @@ function render() {
         ${data.busy ? `Busy: +${data.busy_extra} min. Tap to end` : `Busy: +${data.busy_extra} min`}
       </button>
       <button class="pill ${state.sound ? 'is-on' : ''}" type="button" data-sound aria-pressed="${state.sound}">Sound ${state.sound ? 'on' : 'off'}</button>
+      ${
+        data.printing?.mode === 'local'
+          ? `<button class="pill ${local.on ? (local.ok === false ? 'is-warn' : 'is-on') : ''}" type="button" data-local aria-pressed="${local.on}" title="Tickets are sent to the printer from this screen over the restaurant's network">${
+              local.on ? (local.ok === false ? 'Printer: not reachable' : local.ok ? 'Printing from this screen' : 'Printing from this screen…') : 'Print from this screen: off'
+            }</button>`
+          : ''
+      }
       <a href="/admin/?venue=${VENUE}">Manager page</a>
       <button class="pill" type="button" data-signout>Sign out</button>
     </header>
@@ -207,11 +218,7 @@ function render() {
           ? '<p class="offline" role="alert">Tap anywhere on this screen once to switch the alarm on.</p>'
           : ''
     }
-    ${
-      data.printer_last_seen && data.server_time * 1000 - data.printer_last_seen > 3 * 60_000
-        ? '<p class="offline" role="alert">The printer is offline: website orders are not printing. Turn the printer off and on. Until it is back, tap "Print here (tablet)" on each order.</p>'
-        : ''
-    }
+    ${printerWarning(data)}
     ${state.offline ? '<p class="offline" role="alert">No connection. Orders on screen may be out of date. Retrying…</p>' : ''}
     <div class="board ${fresh ? 'has-new' : ''}">
       ${COLUMNS.map((column) => {
@@ -319,6 +326,113 @@ function printHere(id) {
   }, 50);
 }
 
+// ---------- local printing (the Lightspeed way) ----------
+function printerWarning(data) {
+  if (data.printing?.mode === 'local') {
+    if (!local.on) {
+      const seen = data.printing.local_last_seen;
+      const stale = !seen || data.server_time * 1000 - seen > 3 * 60_000;
+      return stale
+        ? '<p class="offline" role="alert">Website orders are not printing: no screen is sending them to the printer. Tap "Print from this screen: off" on the kitchen iPad to switch it on.</p>'
+        : '';
+    }
+    if (local.ok === false)
+      return `<p class="offline" role="alert">This screen cannot reach the printer${local.error ? ` (${esc(local.error)})` : ''}. Is the printer on and is this iPad on the Volcano Wi‑Fi? Tickets wait and print as soon as it is back.</p>`;
+    return '';
+  }
+  return data.printer_last_seen && data.server_time * 1000 - data.printer_last_seen > 3 * 60_000
+    ? '<p class="offline" role="alert">The printer is offline: website orders are not printing. Turn the printer off and on. Until it is back, tap "Print here (tablet)" on each order.</p>'
+    : '';
+}
+
+// Star WebPRNT: the printer takes an XML request over HTTP(S) on the local network.
+// The ticket itself is the same StarPRNT raster the website sends through CloudPRNT, wrapped as raw data.
+const xmlEscape = (t) => t.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+const webprntBody = (base64) =>
+  `<StarWebPrint xmlns="http://www.star-m.jp" xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Request>${xmlEscape(`<root>${base64 ? `<rawdata>${base64}</rawdata>` : ''}</root>`)}</Request></StarWebPrint>`;
+
+// What the printer's status bytes say, in words.
+function describeStatus(status) {
+  const byte = (i) => parseInt(status.substr(i, 2), 16) || 0;
+  if (status.length < 12) return '';
+  if (byte(4) & 32) return 'cover open';
+  if (byte(10) & 8) return 'out of paper';
+  if (byte(4) & 8) return 'printer offline';
+  if (byte(6) & 8) return 'cutter error';
+  if (byte(10) & 4) return 'paper nearly out';
+  return 'ok';
+}
+
+async function sendToPrinter(address, base64) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`https://${address}/StarWebPRNT/SendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/xml; charset=UTF-8' },
+      body: webprntBody(base64),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`printer answered ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/xml');
+    const inner = doc.getElementsByTagName('Response')[0]?.textContent || '';
+    const pick = (tag) => (new RegExp(`<${tag}>(.*?)</${tag}>`).exec(inner) || [])[1] || '';
+    const status = pick('status');
+    if (pick('success') !== 'true') {
+      const code = pick('code');
+      throw new Error(code === '1100' ? `printer offline${status ? `, ${describeStatus(status)}` : ''}` : code === '2001' ? 'printer busy' : `printer error ${code}`);
+    }
+    return describeStatus(status);
+  } catch (err) {
+    throw new Error(err.name === 'AbortError' ? 'no answer in 15 seconds' : err.message === 'Load failed' || err.message === 'Failed to fetch' ? 'no connection' : err.message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Every few seconds: fetch the next ticket, print it, tell the website. One at a time.
+async function localPrintTick() {
+  const printing = state.data?.printing;
+  if (!local.on || local.busy || printing?.mode !== 'local') return;
+  local.busy = true;
+  const before = local.ok;
+  try {
+    let printedNow = 0;
+    for (let i = 0; i < 6; i++) {
+      const job = await api(`/api/staff/printjob?venue=${VENUE}`);
+      if (!job.token) break;
+      const status = await sendToPrinter(printing.address, job.data);
+      await api('/api/staff/printjob/done', { method: 'POST', body: { venue: VENUE, token: job.token, status } });
+      printedNow++;
+      local.printed++;
+      local.ok = true;
+      local.error = '';
+      local.checkedAt = Date.now();
+    }
+    // Nothing to print: ask the printer how it is doing once a minute, so the board can warn in time.
+    if (!printedNow && Date.now() - local.checkedAt > 60_000) {
+      const status = await sendToPrinter(printing.address, '');
+      local.ok = true;
+      local.error = status && status !== 'ok' ? status : '';
+      local.checkedAt = Date.now();
+      api('/api/staff/printjob/status', { method: 'POST', body: { venue: VENUE, ok: true, status: status || 'ok' } }).catch(() => {});
+    }
+  } catch (err) {
+    if (err.status === 401) return location.reload();
+    if (err.status) {
+      // The website could not be reached: not the printer's fault, and the order loop already shows it.
+    } else {
+      local.ok = false;
+      local.error = err.message;
+      local.checkedAt = Date.now() - 45_000; // try again soon
+      api('/api/staff/printjob/status', { method: 'POST', body: { venue: VENUE, ok: false, status: err.message } }).catch(() => {});
+    }
+  } finally {
+    local.busy = false;
+  }
+  if (before !== local.ok && state.data) render();
+}
+
 async function refresh() {
   try {
     const data = await api(`/api/staff/orders?venue=${VENUE}`);
@@ -357,6 +471,16 @@ app.addEventListener('click', (event) => {
   const id = holder && holder.dataset.id;
 
   if ('signout' in target.dataset) return signOut();
+  if ('local' in target.dataset) {
+    local.on = !local.on;
+    local.ok = null;
+    local.error = '';
+    local.checkedAt = 0;
+    store.set(LOCAL_KEY, local.on);
+    render();
+    if (local.on) localPrintTick();
+    return;
+  }
   if ('sound' in target.dataset) {
     state.sound = !state.sound;
     store.set('volcano_sound', state.sound);
@@ -414,3 +538,5 @@ if (waitingOrders() > 0) {
   if (state.blocked) render();
 }
 setInterval(refresh, 5000);
+setInterval(localPrintTick, 3000);
+localPrintTick();

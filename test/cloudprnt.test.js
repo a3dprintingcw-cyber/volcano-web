@@ -75,3 +75,45 @@ test('customer receipt as StarPRNT raster ends with a cut', async () => {
   assert.deepEqual([...bytes.slice(0, 5)], [0x1b, 0x40, 0x1b, 0x1d, 0x53]);
   assert.deepEqual([...bytes.slice(-3)], [0x1b, 0x64, 0x02]);
 });
+
+// A tiny stand-in for D1 holding only the settings table, enough for the printing helpers.
+function settingsDb(initial = {}) {
+  const rows = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
+  const stmt = (sql) => ({
+    bind: (...args) => ({
+      first: async () => {
+        if (/SELECT value FROM settings/.test(sql)) return rows.has(args[0]) ? { value: rows.get(args[0]) } : null;
+        return null;
+      },
+      run: async () => {
+        if (/INSERT INTO settings/.test(sql)) rows.set(args[0], args[1]);
+        return {};
+      },
+      all: async () => ({ results: [] }),
+    }),
+  });
+  return { prepare: stmt, batch: async (stmts) => Promise.all(stmts.map((s) => s.run())), rows };
+}
+
+test('printing mode and address are kept per venue, with sensible defaults', async () => {
+  const { printing, setPrinting } = await import('../src/cloudprnt.js');
+  const db = settingsDb();
+  assert.deepEqual((await printing(db)).mode, 'cloud');
+  assert.equal((await printing(db)).address, '192.168.1.6');
+  assert.equal((await printing(db, 'rooftop')).address, '192.168.1.8');
+  await setPrinting(db, 'street', { mode: 'local', address: 'https://192.168.1.60/StarWebPRNT' });
+  const p = await printing(db);
+  assert.equal(p.mode, 'local');
+  assert.equal(p.address, '192.168.1.60');
+  assert.equal((await printing(db, 'rooftop')).mode, 'cloud');
+  await assert.rejects(setPrinting(db, 'street', { address: 'not an address!' }));
+});
+
+test('in local mode the printer gets no work over the internet', async () => {
+  const { handleCloudPrnt } = await import('../src/cloudprnt.js');
+  const db = settingsDb({ print_mode: 'local' });
+  const request = new Request('https://x/api/cloudprnt/abc', { method: 'POST', body: JSON.stringify({ statusCode: '200 OK' }) });
+  const res = await handleCloudPrnt(request, new URL(request.url), db, async () => [], {}, 'street');
+  assert.deepEqual(await res.json(), { jobReady: false });
+  assert.ok(db.rows.has('cloudprnt_seen'), 'the check-in is still noted');
+});

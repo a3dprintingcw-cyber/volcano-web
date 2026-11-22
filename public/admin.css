@@ -310,3 +310,9 @@ pre.report { background: var(--panel-2); border-radius: 0.7rem; padding: 0.8rem;
   .venue-seg { margin: 0 0.4rem 0 0; flex: none; }
   .venue-seg small { display: none; }
 }
+
+/* Printing settings: a choice between two ways */
+.m-sub { margin: 14px 0 6px; font-size: 14px; font-weight: 700; }
+.m-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
+.m-choice input { margin-top: 4px; }
+.m-choice small { display: block; color: var(--muted, #6b6b6b); font-weight: 400; line-height: 1.35; margin-top: 2px; }

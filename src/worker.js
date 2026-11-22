@@ -5,7 +5,7 @@
 import { availability, describeHours, localClock } from './hours.js';
 import { dayReport, parseRecipients, reportEmail, reportReady, sendDueReport, sendReport } from './report.js';
 import { notificationFor, notifyOrder, validEndpoint, vapidKeys } from './push.js';
-import { handleCloudPrnt, printerStatus, queueReprint } from './cloudprnt.js';
+import { handleCloudPrnt, localJob, markPrinted, noteLocal, printerStatus, printing, queueReprint, setPrinting } from './cloudprnt.js';
 import { handleEpson } from './epson.js';
 import { customerList, dashboardStats, forgetOldVisits, orderList, readRange, recordVisit } from './stats.js';
 import {
@@ -1050,7 +1050,31 @@ async function handleApi(request, env, url, ctx) {
       server_time: now(),
       // When the printer last checked in (ms), so the board can warn when tickets stop printing.
       printer_last_seen: (await printerStatus(db, venue)).last_seen,
+      // Local mode: the board itself sends tickets to the printer over the restaurant's network.
+      printing: await printing(db, venue),
     });
+  }
+  // Local printing: the board fetches the next ticket as printer bytes, prints it, and says so.
+  if (path === '/api/staff/printjob' && method === 'GET') {
+    await requireRole(request, env, 'staff');
+    const venue = venueOf(url.searchParams.get('venue'));
+    if ((await printing(db, venue)).mode !== 'local') return json({ token: null, mode: 'cloud' });
+    return json(await localJob(db, loadOrders, await loadSettings(db, venue), venue));
+  }
+  if (path === '/api/staff/printjob/done' && method === 'POST') {
+    await requireRole(request, env, 'staff');
+    const body = await readJson(request);
+    const venue = venueOf(body.venue);
+    if (!/^[kr]:[0-9a-f-]{36}$/.test(String(body.token || ''))) throw new HttpError(400, 'Which job?');
+    await markPrinted(db, body.token, venue);
+    await noteLocal(db, venue, { ok: true, status: body.status || 'printed' });
+    return json({ ok: true });
+  }
+  if (path === '/api/staff/printjob/status' && method === 'POST') {
+    await requireRole(request, env, 'staff');
+    const body = await readJson(request);
+    await noteLocal(db, venueOf(body.venue), { ok: Boolean(body.ok), status: body.status });
+    return json({ ok: true });
   }
   // "Print again": the Star printer prints the kitchen ticket or the customer receipt once more.
   if ((match = path.match(/^\/api\/staff\/orders\/([0-9a-f-]{36})\/reprint$/)) && method === 'POST') {
@@ -1203,6 +1227,17 @@ async function handleApi(request, env, url, ctx) {
     return json({ ok: true });
   }
   // Where the kitchen printer should look for orders, and when it last did.
+  if (path === '/api/admin/printer' && method === 'PUT') {
+    await requireRole(request, env, 'admin');
+    const body = await readJson(request);
+    const venue = venueOf(body.venue);
+    try {
+      await setPrinting(db, venue, { mode: body.mode, address: body.address });
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    return json({ ok: true, ...(await printing(db, venue)) });
+  }
   if (path === '/api/admin/printer' && method === 'GET') {
     await requireRole(request, env, 'admin');
     return json({
