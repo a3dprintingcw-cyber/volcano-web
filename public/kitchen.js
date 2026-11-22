@@ -329,6 +329,8 @@ function printHere(id) {
 // ---------- local printing (the Lightspeed way) ----------
 function printerWarning(data) {
   if (data.printing?.mode === 'local') {
+    if (location.protocol === 'https:')
+      return `<p class="offline" role="alert">To print from this screen, open the board at <b>http://${location.host}${location.pathname}</b> (http, not https). A secure page is not allowed to talk to the printer on the local network without a certificate.</p>`;
     if (!local.on) {
       const seen = data.printing.local_last_seen;
       const stale = !seen || data.server_time * 1000 - seen > 3 * 60_000;
@@ -367,7 +369,7 @@ async function sendToPrinter(address, base64) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(`https://${address}/StarWebPRNT/SendMessage`, {
+    const res = await fetch(`${location.protocol}//${address}/StarWebPRNT/SendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'text/xml; charset=UTF-8' },
       body: webprntBody(base64),
