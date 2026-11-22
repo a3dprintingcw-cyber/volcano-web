@@ -379,7 +379,7 @@ export async function orderList(db, settings, range, { q = '', status = '', offs
   if (orders.length) {
     const ids = orders.map((o) => o.id);
     const { results: lines } = await db
-      .prepare(`SELECT order_id, name, options, note, quantity, unit_price_cents FROM order_items WHERE order_id IN (${ids.map(() => '?').join(',')})`)
+      .prepare(`SELECT order_id, item_id, name, options, note, quantity, unit_price_cents FROM order_items WHERE order_id IN (${ids.map(() => '?').join(',')})`)
       .bind(...ids)
       .all();
     const byOrder = new Map();
@@ -391,7 +391,7 @@ export async function orderList(db, settings, range, { q = '', status = '', offs
       } catch {
         /* skip */
       }
-      byOrder.get(l.order_id).push({ name: l.name, options, note: l.note, quantity: l.quantity, unit_price_cents: l.unit_price_cents });
+      byOrder.get(l.order_id).push({ item_id: l.item_id, name: l.name, options, note: l.note, quantity: l.quantity, unit_price_cents: l.unit_price_cents });
     }
     for (const o of orders) o.items = byOrder.get(o.id) || [];
   }

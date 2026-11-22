@@ -2,6 +2,7 @@
 import { api, esc, money, store } from '/shared.js';
 import { requireStaff, signOut } from '/staff-login.js';
 import { barChart, donut, funnel, lineChart, rankBars, sparkline, wireCharts } from '/charts.js';
+import { monthName, monthRange, shiftMonth, sushiCatalogue, sushiCsvRows, sushiMonth } from '/sushi-report.js';
 
 const app = document.getElementById('app');
 const TZ = 'America/Curacao';
@@ -26,6 +27,7 @@ const ICON = {
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
   print: '<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/>',
+  jimmy: '<ellipse cx="12" cy="12" rx="9" ry="6"/><ellipse cx="12" cy="12" rx="4" ry="2.5"/><path d="M3 12v4c0 3.3 4 6 9 6s9-2.7 9-6v-4"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
@@ -36,6 +38,7 @@ const SECTIONS = [
   { id: 'visitors', label: 'Visitors', group: 'Figures' },
   { id: 'orders', label: 'Orders', group: 'Figures' },
   { id: 'customers', label: 'Customers', group: 'Figures' },
+  { id: 'jimmy', label: 'Jimmy report', group: 'Figures', roof: true },
   { id: 'menu', label: 'Menu', group: 'Manage' },
   { id: 'hours', label: 'Hours and ordering', group: 'Manage' },
   { id: 'settings', label: 'Settings', group: 'Manage' },
@@ -116,6 +119,8 @@ const state = {
   openDishes: new Set(),
   addOpen: false,
   confirmReset: false,
+  // The Jimmy report: in the first week of a month, last month (the one to pay out) comes first.
+  jimmy: { month: '', data: null, key: '' },
 };
 const range = () => rangeFor(state.preset, state.custom);
 
@@ -145,6 +150,10 @@ async function switchVenue(venue) {
   const url = new URL(location.href);
   url.searchParams.set('venue', venue);
   history.replaceState(null, '', url);
+  if (state.section === 'jimmy' && venue !== 'rooftop') {
+    state.section = 'overview';
+    history.replaceState(null, '', `${location.pathname}${location.search}#overview`);
+  }
   // Everything shown so far belongs to the other venue.
   state.stats = null;
   state.statsKey = '';
@@ -247,6 +256,7 @@ async function loadSection(force = false) {
     if (['overview', 'sales', 'visitors', 'customers'].includes(state.section)) await loadStats(force);
     if (state.section === 'orders') await loadOrders();
     if (state.section === 'customers') await loadCustomers();
+    if (state.section === 'jimmy' && isRoof()) await loadJimmy();
   } catch (err) {
     if (err.status === 401 || err.status === 403) return location.reload();
     toast(err.message, true);
@@ -268,7 +278,7 @@ function render() {
       <nav class="nav" aria-label="Sections">
         ${groups
           .map(
-            (g) => `<div class="nav-label">${g}</div>${SECTIONS.filter((s) => s.group === g)
+            (g) => `<div class="nav-label">${g}</div>${SECTIONS.filter((s) => s.group === g && (!s.roof || isRoof()))
               .map((s) => `<a href="#${s.id}" data-go="${s.id}" class="${state.section === s.id ? 'is-active' : ''}" ${state.section === s.id ? 'aria-current="page"' : ''}>${icon(s.id)}${s.label}</a>`)
               .join('')}`
           )
@@ -316,6 +326,7 @@ function section() {
     case 'visitors': return visitorsView();
     case 'orders': return ordersView();
     case 'customers': return customersView();
+    case 'jimmy': return isRoof() ? jimmyView() : overviewView();
     case 'menu': return menuView();
     case 'hours': return hoursView();
     case 'settings': return settingsView();
@@ -878,6 +889,94 @@ async function exportData(kind) {
   }
 }
 
+// ---------- the Jimmy report (rooftop sushi per month) ----------
+const jimmyMonths = () => {
+  const now = todayIso().slice(0, 7);
+  return Array.from({ length: 13 }, (_, i) => shiftMonth(now, -i));
+};
+const defaultJimmyMonth = () => {
+  const t = todayIso();
+  return Number(t.slice(8, 10)) <= 7 ? shiftMonth(t.slice(0, 7), -1) : t.slice(0, 7);
+};
+async function loadJimmy() {
+  const j = state.jimmy;
+  if (!j.month) j.month = defaultJimmyMonth();
+  const key = j.month;
+  if (j.data && j.key === key) return;
+  const { from, to } = monthRange(j.month);
+  state.loading = true;
+  render();
+  try {
+    // Every rooftop order of the month, 2000 at a time.
+    const orders = [];
+    for (let offset = 0; offset < 20000; offset += 2000) {
+      const page = await api(`/api/admin/orders?from=${from}&to=${to}&venue=rooftop&limit=2000&offset=${offset}`);
+      orders.push(...page.orders);
+      if (orders.length >= page.total || !page.orders.length) break;
+    }
+    j.data = sushiMonth(orders, sushiCatalogue(state.menu?.menu));
+    j.key = key;
+  } finally {
+    state.loading = false;
+  }
+}
+function downloadJimmy() {
+  const j = state.jimmy;
+  if (!j.data) return;
+  download(`jimmy-report-${j.month}.csv`, sushiCsvRows(j.month, j.data, { timeOf: fmtTime }));
+}
+function jimmyView() {
+  const j = state.jimmy;
+  const month = j.month || defaultJimmyMonth();
+  const d = j.key === month ? j.data : null;
+  const t = d?.totals;
+  const current = month === todayIso().slice(0, 7);
+  return `${head('Jimmy report', 'Every sushi dish sold through the website in one month, for paying Jimmy. Drinks, cancelled orders and online payments that never went through are not counted')}
+    <div class="range">
+      <label class="m-field">Month <select id="jimmy-month">${jimmyMonths()
+        .map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${esc(monthName(m))}${m === todayIso().slice(0, 7) ? ' (so far)' : ''}</option>`)
+        .join('')}</select></label>
+      <button class="btn-s" type="button" data-jimmy-download ${d ? '' : 'disabled'}>${icon('download')} Download for ${esc(monthName(month))}</button>
+    </div>
+    ${current ? `<p class="sub">This month is not over yet. Download it again after the last night of the month.</p>` : ''}
+    ${
+      !d
+        ? '<p class="m-empty">Loading…</p>'
+        : `<div class="kpis">
+      ${kpi({ label: 'Sushi dishes sold', value: num(t.dishes), main: true })}
+      ${kpi({ label: 'Sushi sales', value: cash(t.sales_cents) })}
+      ${kpi({ label: 'Orders with sushi', value: num(t.orders) })}
+    </div>
+    <div class="grid grid-21">
+      <section class="card-p"><h2>Per dish</h2><p class="sub">${esc(monthName(month))}</p>
+        ${
+          d.dishes.length
+            ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Dish</th><th>Section</th><th class="num">Sold</th><th class="num">Sales</th></tr></thead><tbody>
+              ${d.dishes.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.section)}</td><td class="num">${num(x.quantity)}</td><td class="num">${cash(x.sales_cents)}</td></tr>`).join('')}
+              <tr><td><b>Total</b></td><td></td><td class="num"><b>${num(t.dishes)}</b></td><td class="num"><b>${cash(t.sales_cents)}</b></td></tr>
+            </tbody></table></div>`
+            : '<p class="m-empty">No sushi sold through the website in this month.</p>'
+        }</section>
+      <section class="card-p"><h2>Extra toppings</h2><p class="sub">Times chosen</p>
+        ${rankBars({ rows: d.extras.map((e) => ({ label: e.name, value: e.quantity })), format: num, color: '#c77dff', empty: 'No extra toppings chosen.' })}</section>
+    </div>
+    <div class="grid">
+      <section class="card-p"><h2>Every sushi dish sold</h2><p class="sub">${num(d.lines.length)} ${d.lines.length === 1 ? 'line' : 'lines'}, newest first${d.lines.length > 200 ? ' (the last 200 here)' : ''}. The download has all of them, oldest first.</p>
+        ${
+          d.lines.length
+            ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Day</th><th>Order</th><th>Customer</th><th>Dish</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead><tbody>
+              ${d.lines
+                .slice(-200)
+                .reverse()
+                .map((l) => `<tr><td>${esc(fmtDay(l.day))}</td><td>#${l.number}</td><td>${esc(l.customer)}</td><td>${esc(l.dish)}${l.extras ? `<br><small>${esc(l.extras)}</small>` : ''}</td><td class="num">${num(l.quantity)}</td><td class="num">${cash(l.line_cents)}</td></tr>`)
+                .join('')}
+            </tbody></table></div>`
+            : '<p class="m-empty">Nothing yet.</p>'
+        }</section>
+    </div>`
+    }`;
+}
+
 // ---------- photos ----------
 async function squareJpeg(file, size, quality) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -948,6 +1047,7 @@ app.addEventListener('click', async (event) => {
     }
     return;
   }
+  if ('jimmyDownload' in el.dataset) return downloadJimmy();
   if (el.dataset.export) return exportData(el.dataset.export).catch((err) => toast(err.message, true));
   if (el.dataset.ostatus !== undefined) {
     state.orders.status = el.dataset.ostatus;
@@ -1034,6 +1134,10 @@ app.addEventListener('input', (event) => {
 
 app.addEventListener('change', async (event) => {
   const el = event.target;
+  if (el.id === 'jimmy-month') {
+    state.jimmy.month = el.value;
+    return loadSection();
+  }
   if (el.id === 'from' || el.id === 'to') {
     const from = app.querySelector('#from').value;
     const to = app.querySelector('#to').value;
