@@ -726,6 +726,17 @@ const encoder = new TextEncoder();
 const toHex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // Each printer has its own secret link: the street food one as before, the rooftop one apart.
+// Printers keep one connection open and reuse it for every check-in. After the restaurant's internet
+// drops for a moment, that connection is dead but the printer keeps trying it and stays "offline" until
+// someone restarts it (seen at Volcano on 20 and 21 November 2026). Asking the printer to close the
+// connection after every answer makes it open a fresh one each time, so a drop costs a few seconds, not a restart.
+const freshConnection = (res) => {
+  const headers = new Headers(res.headers);
+  headers.set('connection', 'close');
+  headers.set('keep-alive', 'timeout=1, max=1');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+};
+
 const printerKey = async (env, venue = 'street') =>
   (await hmac(env.SESSION_SECRET, venueOf(venue) === 'rooftop' ? 'cloudprnt-rooftop-v1' : 'cloudprnt-v1')).slice(0, 32);
 
@@ -883,14 +894,14 @@ async function handleApi(request, env, url, ctx) {
   // The kitchen's Star printer (CloudPRNT). The secret part of the link is derived from SESSION_SECRET.
   if ((match = path.match(/^\/api\/cloudprnt\/([a-f0-9]{32})$/))) {
     for (const venue of VENUES) {
-      if (match[1] === (await printerKey(env, venue))) return handleCloudPrnt(request, url, db, loadOrders, await loadSettings(db, venue), venue);
+      if (match[1] === (await printerKey(env, venue))) return freshConnection(await handleCloudPrnt(request, url, db, loadOrders, await loadSettings(db, venue), venue));
     }
     return json({ error: 'Not found' }, 404);
   }
   // The rooftop's Epson (Server Direct Print). Same secret link as the rooftop printer, other path.
   if ((match = path.match(/^\/api\/epson\/([a-f0-9]{32})$/))) {
     if (match[1] !== (await printerKey(env, 'rooftop'))) return json({ error: 'Not found' }, 404);
-    return handleEpson(request, db, loadOrders, await loadSettings(db, 'rooftop'), 'rooftop');
+    return freshConnection(await handleEpson(request, db, loadOrders, await loadSettings(db, 'rooftop'), 'rooftop'));
   }
 
   // Public
