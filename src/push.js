@@ -56,6 +56,28 @@ export async function vapidHeader(keys, endpoint, contact) {
   return `vapid t=${header}.${claims}.${b64url(signature)}, k=${keys.publicKey}`;
 }
 
+// One wake-up call to one address. Returns 'sent', 'gone' (the address is dead) or 'failed'.
+async function wake(env, keys, endpoint, ttl) {
+  if (!validEndpoint(env, endpoint)) return 'gone';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        TTL: String(ttl),
+        Urgency: 'high',
+        Authorization: await vapidHeader(keys, endpoint, 'https://volcanostreetfood.com'),
+        'Content-Length': '0',
+      },
+    });
+    if (response.status === 404 || response.status === 410) return 'gone';
+    if (response.ok) return 'sent';
+    console.error('Push service answered', response.status, new URL(endpoint).hostname);
+  } catch (err) {
+    console.error('Push could not be sent', err.message);
+  }
+  return 'failed';
+}
+
 // Tells every phone that asked about this order to wake up. Dead addresses are forgotten.
 export async function notifyOrder(env, orderId) {
   const db = env.DB;
@@ -64,27 +86,44 @@ export async function notifyOrder(env, orderId) {
   const keys = await vapidKeys(db);
   let sent = 0;
   for (const sub of results) {
-    if (!validEndpoint(env, sub.endpoint)) continue;
-    try {
-      const response = await fetch(sub.endpoint, {
-        method: 'POST',
-        headers: {
-          TTL: '900', // keep trying for 15 minutes if the phone is offline
-          Urgency: 'high',
-          Authorization: await vapidHeader(keys, sub.endpoint, 'https://volcanostreetfood.com'),
-          'Content-Length': '0',
-        },
-      });
-      if (response.status === 404 || response.status === 410) {
-        await db.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
-      } else if (response.ok) {
-        sent += 1;
-      } else {
-        console.error('Push service answered', response.status, new URL(sub.endpoint).hostname);
-      }
-    } catch (err) {
-      console.error('Push could not be sent', err.message);
-    }
+    const result = await wake(env, keys, sub.endpoint, 900); // keep trying for 15 minutes if the phone is offline
+    if (result === 'gone') await db.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
+    if (result === 'sent') sent += 1;
+  }
+  return sent;
+}
+
+// ---------- kitchen alerts ----------
+// The kitchen iPad, added to the Home Screen, asks to be woken for every new order of its venue.
+// The notification sounds even when another app (the till) is in front or the screen is locked.
+
+export async function kitchenSubscribe(env, venue, endpoint, on) {
+  if (!validEndpoint(env, endpoint)) throw new Error('Alerts could not be switched on for this screen.');
+  const db = env.DB;
+  if (!on) return db.prepare('DELETE FROM kitchen_push WHERE endpoint = ?').bind(endpoint).run();
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM kitchen_push WHERE venue = ?').bind(venue).first();
+  if (count.n >= 10) throw new Error('Too many screens have alerts on for this kitchen.');
+  return db
+    .prepare('INSERT OR REPLACE INTO kitchen_push (endpoint, venue, created_at) VALUES (?, ?, ?)')
+    .bind(endpoint, venue, Math.floor(Date.now() / 1000))
+    .run();
+}
+
+export async function kitchenSubscribed(db, endpoint) {
+  return db.prepare('SELECT venue FROM kitchen_push WHERE endpoint = ?').bind(String(endpoint || '')).first();
+}
+
+// Wakes every kitchen screen of this venue. Called when an order reaches the kitchen.
+export async function notifyKitchen(env, venue) {
+  const db = env.DB;
+  const { results } = await db.prepare('SELECT endpoint FROM kitchen_push WHERE venue = ?').bind(venue).all();
+  if (results.length === 0) return 0;
+  const keys = await vapidKeys(db);
+  let sent = 0;
+  for (const sub of results) {
+    const result = await wake(env, keys, sub.endpoint, 300); // a ticket five minutes late is no use; stop trying after that
+    if (result === 'gone') await db.prepare('DELETE FROM kitchen_push WHERE endpoint = ?').bind(sub.endpoint).run();
+    if (result === 'sent') sent += 1;
   }
   return sent;
 }

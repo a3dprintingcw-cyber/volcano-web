@@ -21,6 +21,11 @@ const VENUE = (() => {
 
 // The rooftop board has its own colours, so nobody mixes up the two screens.
 document.body.dataset.venue = VENUE;
+// "Add to Home Screen" uses this: the icon opens straight on this kitchen's board.
+const manifest = document.createElement('link');
+manifest.rel = 'manifest';
+manifest.href = `/kitchen/manifest-${VENUE}.webmanifest`;
+document.head.appendChild(manifest);
 if (VENUE === 'rooftop') document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0b0b0b');
 
 const app = document.getElementById('app');
@@ -32,6 +37,55 @@ const COLUMNS = [
 const state = { data: null, seen: null, fresh: new Set(), confirmCancel: null, offline: false, sound: store.get('volcano_sound', true), doneOpen: false, blocked: false };
 // Local printing (the Lightspeed way): this screen sends tickets to the printer over the restaurant's
 // own network. Only one screen per kitchen should have it on, or tickets print twice.
+// Alerts: a notification with sound for every new order, even when the till app is in front.
+// Only works once the board is added to the Home Screen and opened from there (iPad rule).
+const ALERTS_KEY = `volcano_alerts_${VENUE}`;
+const alerts = { on: store.get(ALERTS_KEY, false), note: '' };
+const alertsPossible = () => 'Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator;
+const keyBytes = (base64url) => Uint8Array.from(atob(base64url.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+const redraw = () => state.data && render();
+async function setAlerts(on) {
+  alerts.note = '';
+  if (!on) {
+    alerts.on = false;
+    store.set(ALERTS_KEY, false);
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('/sw.js');
+      const subscription = await registration?.pushManager.getSubscription();
+      if (subscription) await api('/api/staff/alerts', { method: 'POST', body: { venue: VENUE, endpoint: subscription.endpoint, on: false } });
+    } catch {
+      /* already off on this screen */
+    }
+    return redraw();
+  }
+  if (!alertsPossible()) {
+    alerts.note = 'Add this board to the Home Screen first (Share, then "Add to Home Screen") and open it from that icon.';
+    return redraw();
+  }
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') {
+      alerts.note = 'Notifications are blocked for this app. Allow them in the iPad Settings, Notifications.';
+      return redraw();
+    }
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const { key } = await api('/api/push/key');
+    const subscription =
+      (await registration.pushManager.getSubscription()) ||
+      (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+    await api('/api/staff/alerts', { method: 'POST', body: { venue: VENUE, endpoint: subscription.endpoint, on: true } });
+    alerts.on = true;
+    store.set(ALERTS_KEY, true);
+  } catch (err) {
+    if (err.status === 401) return location.reload();
+    alerts.on = false;
+    store.set(ALERTS_KEY, false);
+    alerts.note = `Alerts could not be switched on${err.message ? ` (${err.message})` : ''}.`;
+  }
+  redraw();
+}
+
 const LOCAL_KEY = `volcano_local_print_${VENUE}`;
 const local = { on: store.get(LOCAL_KEY, false), busy: false, ok: null, error: '', checkedAt: 0, printed: 0 };
 let unlocked = false; // the alarm has been played once after a tap
@@ -201,6 +255,7 @@ function render() {
         ${data.busy ? `Busy: +${data.busy_extra} min. Tap to end` : `Busy: +${data.busy_extra} min`}
       </button>
       <button class="pill ${state.sound ? 'is-on' : ''}" type="button" data-sound aria-pressed="${state.sound}">Sound ${state.sound ? 'on' : 'off'}</button>
+      <button class="pill ${alerts.on ? 'is-on' : ''}" type="button" data-alerts aria-pressed="${alerts.on}" title="A notification with sound for every new order, even when another app is in front">Alerts ${alerts.on ? 'on' : 'off'}</button>
       ${
         data.printing?.mode === 'local'
           ? `<button class="pill ${local.on ? (local.ok === false ? 'is-warn' : 'is-on') : ''}" type="button" data-local aria-pressed="${local.on}" title="Tickets are sent to the printer from this screen over the restaurant's network">${
@@ -218,7 +273,7 @@ function render() {
           ? '<p class="offline" role="alert">Tap anywhere on this screen once to switch the alarm on.</p>'
           : ''
     }
-    ${printerWarning(data)}
+    ${alerts.note ? `<p class="offline" role="alert">${esc(alerts.note)}</p>` : ''}${printerWarning(data)}
     ${state.offline ? '<p class="offline" role="alert">No connection. Orders on screen may be out of date. Retrying…</p>' : ''}
     <div class="board ${fresh ? 'has-new' : ''}">
       ${COLUMNS.map((column) => {
@@ -483,6 +538,7 @@ app.addEventListener('click', (event) => {
     if (local.on) localPrintTick();
     return;
   }
+  if ('alerts' in target.dataset) return setAlerts(!alerts.on);
   if ('sound' in target.dataset) {
     state.sound = !state.sound;
     store.set('volcano_sound', state.sound);
@@ -542,3 +598,5 @@ if (waitingOrders() > 0) {
 setInterval(refresh, 5000);
 setInterval(localPrintTick, 3000);
 localPrintTick();
+// Alerts were on last time: make sure this screen is still registered (the address can change).
+if (alerts.on && alertsPossible()) setAlerts(true);

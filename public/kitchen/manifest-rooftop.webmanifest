@@ -1,0 +1,16 @@
+{
+  "id": "/kitchen/rooftop",
+  "name": "Volcano rooftop kitchen",
+  "short_name": "Rooftop",
+  "lang": "en",
+  "start_url": "/kitchen/?venue=rooftop",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#1e1e1e",
+  "theme_color": "#a43b25",
+  "icons": [
+    { "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

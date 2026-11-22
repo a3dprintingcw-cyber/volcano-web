@@ -54,3 +54,70 @@ test('notification wording', () => {
   assert.match(notificationFor({ status: 'cancelled', number: 102 }, '+599 9 565 2266').body, /\+599 9 565 2266/);
   assert.equal(notificationFor({ status: 'new', number: 102 }, 'x'), null);
 });
+
+// Kitchen alerts: the kitchen screens of a venue are woken, dead addresses are forgotten.
+import { kitchenSubscribe, notifyKitchen } from '../src/push.js';
+
+function fakeDb(rows) {
+  const run = [];
+  let secret = null;
+  const db = {
+    run,
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...a) {
+          args = a;
+          return stmt;
+        },
+        async all() {
+          return { results: rows.filter((r) => r.venue === args[0]) };
+        },
+        async first() {
+          if (/COUNT/.test(sql)) return { n: rows.length };
+          if (/secrets/.test(sql)) return secret ? { value: secret } : null;
+          return null;
+        },
+        async run() {
+          if (/INSERT OR IGNORE INTO secrets/.test(sql)) secret = secret || args[0];
+          run.push([sql, args]);
+          return { meta: { changes: 1 } };
+        },
+      };
+      return stmt;
+    },
+  };
+  return db;
+}
+
+test('kitchen alerts wake every screen of the venue and forget dead ones', async () => {
+  const rows = [
+    { endpoint: 'https://web.push.apple.com/ok', venue: 'street' },
+    { endpoint: 'https://web.push.apple.com/gone', venue: 'street' },
+    { endpoint: 'https://web.push.apple.com/roof', venue: 'rooftop' },
+  ];
+  const db = fakeDb(rows);
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push(url);
+    assert.match(init.headers.Authorization, /^vapid t=/);
+    assert.equal(init.headers.TTL, '300');
+    return new Response(null, { status: url.endsWith('gone') ? 410 : 201 });
+  };
+  try {
+    const sent = await notifyKitchen({ DB: db }, 'street');
+    assert.equal(sent, 1);
+    assert.deepEqual(calls.sort(), ['https://web.push.apple.com/gone', 'https://web.push.apple.com/ok']);
+    assert.ok(db.run.some(([sql, args]) => /DELETE FROM kitchen_push/.test(sql) && args[0].endsWith('gone')));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a kitchen screen can only register a real push address', async () => {
+  const db = fakeDb([]);
+  await assert.rejects(kitchenSubscribe({ DB: db }, 'street', 'https://example.com/x', true), /could not be switched on/);
+  await kitchenSubscribe({ DB: db }, 'street', 'https://web.push.apple.com/abc', true);
+  assert.ok(db.run.some(([sql]) => /INSERT OR REPLACE INTO kitchen_push/.test(sql)));
+});

@@ -4,7 +4,7 @@
 
 import { availability, describeHours, localClock } from './hours.js';
 import { dayReport, parseRecipients, reportEmail, reportReady, sendDueReport, sendReport } from './report.js';
-import { notificationFor, notifyOrder, validEndpoint, vapidKeys } from './push.js';
+import { kitchenSubscribe, kitchenSubscribed, notificationFor, notifyKitchen, notifyOrder, validEndpoint, vapidKeys } from './push.js';
 import { handleCloudPrnt, localJob, markPrinted, noteLocal, printerStatus, printing, queueReprint, setPrinting } from './cloudprnt.js';
 import { handleEpson } from './epson.js';
 import { customerList, dashboardStats, forgetOldVisits, orderList, readRange, recordVisit } from './stats.js';
@@ -348,7 +348,7 @@ function priceLines(menu, requested) {
   return { lines, total, alcohol };
 }
 
-async function createOrder(request, env) {
+async function createOrder(request, env, ctx) {
   const db = env.DB;
   const body = await readJson(request);
   const who = visitor(request);
@@ -445,7 +445,11 @@ async function createOrder(request, env) {
         ),
       ]);
       await recordEvent(db, 'order', who);
-      if (!payOnline) return json({ id, number: next.n }, 201);
+      if (!payOnline) {
+        const wakeKitchen = notifyKitchen(env, venue).catch((err) => console.error('kitchen alert', err && err.message));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(wakeKitchen);
+        return json({ id, number: next.n }, 201);
+      }
       return startPayment(request, env, { id, number: next.n, total, created, offsetMinutes: settings.timezone_offset_minutes, venue });
     } catch (err) {
       if (!String(err && err.message).includes('UNIQUE')) throw err;
@@ -510,7 +514,7 @@ async function syncPayment(env, order, kind) {
 
   if (payment.state === 'success') {
     const settings = await loadSettings(db, order.venue);
-    await db.batch([
+    const [, , released] = await db.batch([
       record,
       db.prepare("UPDATE orders SET payment_status = 'paid' WHERE id = ?").bind(order.id),
       // Release the order to the kitchen exactly once. If paying took a while,
@@ -519,6 +523,7 @@ async function syncPayment(env, order, kind) {
         .prepare("UPDATE orders SET status = 'new', pickup_at = MAX(pickup_at, ?) WHERE id = ? AND status = 'awaiting_payment'")
         .bind(at + settings.prep_minutes * 60, order.id),
     ]);
+    if (released?.meta?.changes) await notifyKitchen(env, order.venue).catch((err) => console.error('kitchen alert', err && err.message));
   } else if (payment.state === 'cancelled' || payment.state === 'expired') {
     await db.batch([
       record,
@@ -931,7 +936,7 @@ async function handleApi(request, env, url, ctx) {
     if (beforeLaunch(env) && !(await sessionRole(request, env))) {
       throw new HttpError(403, 'Online ordering opens on Tuesday 3 November. Please call us to order.');
     }
-    return createOrder(request, env);
+    return createOrder(request, env, ctx);
   }
   if ((match = path.match(/^\/api\/orders\/([0-9a-f-]{36})$/)) && method === 'GET') {
     const [order] = await loadOrders(db, 'id = ?', [match[1]]);
@@ -974,9 +979,36 @@ async function handleApi(request, env, url, ctx) {
     }
     return json({ ok: true });
   }
+  // The kitchen iPad asks to be woken for every new order (or stops asking).
+  if (path === '/api/staff/alerts' && method === 'POST') {
+    await requireRole(request, env, 'staff');
+    const body = await readJson(request);
+    const venue = body.venue === 'rooftop' ? 'rooftop' : 'street';
+    try {
+      await kitchenSubscribe(env, venue, String(body.endpoint || ''), body.on !== false);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    return json({ ok: true });
+  }
   // The phone asks what to show. It identifies itself by its own push address.
   if (path === '/api/push/message' && method === 'POST') {
     const body = await readJson(request);
+    const kitchen = await kitchenSubscribed(db, body.endpoint);
+    if (kitchen) {
+      const latest = await db
+        .prepare("SELECT id, number, customer_name FROM orders WHERE venue = ? AND status = 'new' ORDER BY created_at DESC LIMIT 1")
+        .bind(kitchen.venue)
+        .first();
+      const waiting = await db.prepare("SELECT COUNT(*) AS n FROM orders WHERE venue = ? AND status = 'new'").bind(kitchen.venue).first();
+      return json({
+        title: latest ? `New order #${latest.number}` : 'New order',
+        body: latest ? `${latest.customer_name}${waiting.n > 1 ? `. ${waiting.n} orders waiting` : ''}` : 'Open the kitchen board.',
+        url: `/kitchen/?venue=${kitchen.venue}`,
+        tag: latest ? `kitchen-${latest.id}` : 'kitchen',
+        kitchen: true,
+      });
+    }
     const order = await db
       .prepare(
         `SELECT o.id, o.number, o.status, o.venue FROM push_subscriptions p JOIN orders o ON o.id = p.order_id

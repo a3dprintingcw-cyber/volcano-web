@@ -28,6 +28,8 @@ self.addEventListener('push', (event) => {
         badge: '/img/icon-192.png',
         tag: message.tag || 'volcano-order',
         renotify: true,
+        // A kitchen alert stays on screen until someone deals with it.
+        requireInteraction: Boolean(message.kitchen),
         vibrate: [300, 150, 300, 150, 300],
         data: { url: message.url || '/' },
       });
