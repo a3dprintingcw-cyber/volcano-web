@@ -731,16 +731,12 @@ const encoder = new TextEncoder();
 const toHex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // Each printer has its own secret link: the street food one as before, the rooftop one apart.
-// Printers keep one connection open and reuse it for every check-in. After the restaurant's internet
-// drops for a moment, that connection is dead but the printer keeps trying it and stays "offline" until
-// someone restarts it (seen at Volcano on 20 and 21 November 2026). Asking the printer to close the
-// connection after every answer makes it open a fresh one each time, so a drop costs a few seconds, not a restart.
-const freshConnection = (res) => {
-  const headers = new Headers(res.headers);
-  headers.set('connection', 'close');
-  headers.set('keep-alive', 'timeout=1, max=1');
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-};
+// Printers keep one connection open and reuse it for every check-in. On 21 November 2026 the website
+// started asking the printer to close the connection after every answer (so a line drop could never leave
+// it stuck). That backfired: a new connection every 5 seconds through the Flow modem's NAT filled its
+// connection table, and the printer went silent for about 5 minutes every 10 to 15 minutes (22 November).
+// So the connection is left open again, as it was in the two weeks it ran without trouble.
+const freshConnection = (res) => res;
 
 const printerKey = async (env, venue = 'street') =>
   (await hmac(env.SESSION_SECRET, venueOf(venue) === 'rooftop' ? 'cloudprnt-rooftop-v1' : 'cloudprnt-v1')).slice(0, 32);
