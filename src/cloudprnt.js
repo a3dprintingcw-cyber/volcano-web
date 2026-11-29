@@ -157,7 +157,7 @@ export function ticketText(order, offsetMinutes) {
   const out = [];
   out.push(rule('='));
   out.push(center(order.venue === 'rooftop' ? 'VOLCANO EXPERIENCE' : 'VOLCANO STREET FOOD'));
-  out.push(center('WEBSITE ORDER'));
+  out.push(center(order.source === 'phone' ? 'PHONE ORDER' : 'WEBSITE ORDER'));
   out.push('');
   out.push(center(`ORDER #${order.number}`));
   out.push(rule('='));
@@ -228,7 +228,7 @@ export function receiptText(order, offsetMinutes) {
   out.push(center(`#${order.number}`));
   out.push(center(order.venue === 'rooftop' ? 'VOLCANO EXPERIENCE' : 'VOLCANO STREET FOOD'));
   out.push(rule('='));
-  out.push(leftRight('WEBSITE ORDER', `${dd}/${mm}/${yy} ${hhmm}`));
+  out.push(leftRight(order.source === 'phone' ? 'PHONE ORDER' : 'WEBSITE ORDER', `${dd}/${mm}/${yy} ${hhmm}`));
   out.push(leftRight(order.customer_name, order.phone || ''));
   out.push(rule());
   out.push(leftRight('# Item', 'Price'));

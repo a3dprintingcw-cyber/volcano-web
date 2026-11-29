@@ -601,7 +601,7 @@ function ordersView() {
               .map((x) => {
                 const open = o.open === x.id;
                 return `<tr class="is-click ${open ? 'is-open' : ''}" data-order="${x.id}">
-                  <td><b>${x.number}</b></td>
+                  <td><b>${x.number}</b>${x.source === 'phone' ? '<br><small class="muted">Phone</small>' : ''}</td>
                   <td>${esc(fmtDay(x.service_day, { weekday: 'short', day: 'numeric', month: 'short' }))}<br><small class="muted">${fmtTime(x.created_at)}</small></td>
                   <td>${esc(x.customer_name)}<br><small class="muted">${esc(x.phone)}</small></td>
                   <td class="hide-m">${x.items.reduce((n, l) => n + l.quantity, 0)} ${x.items.length === 1 ? esc(x.items[0].name) : 'items'}</td>

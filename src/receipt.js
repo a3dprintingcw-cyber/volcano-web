@@ -135,7 +135,7 @@ export function drawReceipt(order, offsetMinutes) {
   const hh = String(Math.floor(clock.minutes / 60)).padStart(2, '0');
   const mi = String(clock.minutes % 60).padStart(2, '0');
   rule();
-  row('WEBSITE ORDER', `${dd}/${mm}/${yy} ${hh}:${mi}`);
+  row(order.source === 'phone' ? 'PHONE ORDER' : 'WEBSITE ORDER', `${dd}/${mm}/${yy} ${hh}:${mi}`);
   const pickup = formatMinutes(localClock(order.pickup_at * 1000, offsetMinutes).minutes);
   row(order.pickup_type === 'scheduled' ? `PICKUP AT ${pickup}` : `PICKUP ASAP (${pickup})`, order.phone);
   row(order.customer_name, '', 'bold');

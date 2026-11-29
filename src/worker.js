@@ -7,6 +7,7 @@ import { dayReport, parseRecipients, reportEmail, reportReady, sendDueReport, se
 import { kitchenSubscribe, kitchenSubscribed, notificationFor, notifyKitchen, notifyOrder, validEndpoint, vapidKeys } from './push.js';
 import { handleCloudPrnt, localJob, markPrinted, noteLocal, printerStatus, printing, queueReprint, setPrinting } from './cloudprnt.js';
 import { handleEpson } from './epson.js';
+import { handlePhone } from './phone.js';
 import { customerList, dashboardStats, forgetOldVisits, orderList, readRange, recordVisit } from './stats.js';
 import {
   PAYMENT_MINUTES,
@@ -348,10 +349,13 @@ function priceLines(menu, requested) {
   return { lines, total, alcohol };
 }
 
-async function createOrder(request, env, ctx) {
+// Website orders come in through the request. Phone orders (src/phone.js) pass the order
+// in "extra" instead, with source "phone", and get the same checks and the same kitchen flow.
+async function createOrder(request, env, ctx, extra = {}) {
   const db = env.DB;
-  const body = await readJson(request);
-  const who = visitor(request);
+  const body = extra.body || (await readJson(request));
+  const who = extra.who || visitor(request);
+  const source = extra.source === 'phone' ? 'phone' : 'web';
 
   if ((await countEvents(db, 'order', who)) >= LIMITS.ordersPerWindow) {
     throw new HttpError(429, 'You have placed several orders in a short time. Please wait a few minutes or call us.');
@@ -416,8 +420,8 @@ async function createOrder(request, env, ctx) {
       await db.batch([
         db
           .prepare(
-            `INSERT INTO orders (id, number, service_day, status, customer_name, phone, notes, pickup_type, pickup_at, total_cents, payment_method, created_at, updated_at, venue)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO orders (id, number, service_day, status, customer_name, phone, notes, pickup_type, pickup_at, total_cents, payment_method, created_at, updated_at, venue, source)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .bind(
             id,
@@ -434,7 +438,8 @@ async function createOrder(request, env, ctx) {
             payOnline ? 'sentoo' : pickupMethod,
             created,
             created,
-            venue
+            venue,
+            source
           ),
         ...lines.map((l) =>
           db
@@ -717,6 +722,7 @@ const customerView = (o) => ({
   // The same Sentoo link can be reused until the payment is final.
   pay_url: o.status === 'awaiting_payment' && ['issued', ''].includes(o.pay_state) ? o.pay_url : null,
   cancelled_by: o.cancelled_by,
+  source: o.source || 'web',
   // The customer may cancel until the kitchen starts, unless it is already paid online.
   can_cancel:
     (o.status === 'new' && !(o.payment_method === 'sentoo' && o.payment_status === 'paid')) ||
@@ -927,6 +933,10 @@ async function handleApi(request, env, url, ctx) {
         'x-content-type-options': 'nosniff',
       },
     });
+  }
+  // The phone assistant's tools (menu and placing an order). Guarded by PHONE_SECRET.
+  if (path === '/api/phone/vapi' && method === 'POST') {
+    return handlePhone(request, env, ctx, { createOrder, loadSettings, loadMenu, loadOrders, venueOf, json });
   }
   if (path === '/api/orders' && method === 'POST') {
     if (beforeLaunch(env) && !(await sessionRole(request, env))) {

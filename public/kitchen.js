@@ -193,6 +193,7 @@ function card(order, column, serverTime) {
     <article class="card ${late ? 'is-late' : ''} ${state.fresh.has(order.id) ? 'is-fresh' : ''}" data-id="${order.id}">
       <div class="card-head">
         <span class="card-number">${order.number}</span>
+        ${order.source === 'phone' ? '<span class="tag tag-phone" title="Taken by the phone assistant">Phone</span>' : ''}
         <span class="card-who">${esc(order.customer_name)}<br><a href="tel:${esc(order.phone)}">${esc(order.phone)}</a></span>
         <span class="card-time">${pickupLabel(order, serverTime)}</span>
       </div>

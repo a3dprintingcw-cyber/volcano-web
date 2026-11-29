@@ -48,6 +48,7 @@
 .tag { display: inline-flex; align-items: center; }
 .tag.is-paid { background: #2f6b3a; border-color: #2f6b3a; color: #fff; }
 .tag-method { background: #ffe4a8; border-color: #b8860b; color: var(--ink); }
+.tag-phone { background: #dbeafe; border-color: #1d4ed8; color: #1e3a8a; min-height: 0; padding: 0.1rem 0.6rem; font-size: 0.85rem; margin-left: 0.4rem; }
 .card .link { color: var(--lava-deep); }
 .card-foot-links { padding-top: 0; gap: 0.3rem 1rem; }
 .card-foot-links .link-end { margin-left: auto; }
