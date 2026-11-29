@@ -6,7 +6,7 @@
 // Vapi sends tool calls as POST /api/phone/vapi with { message: { type: 'tool-calls', toolCallList: [...] } }
 // and expects { results: [{ toolCallId, result }] } back. The result is plain text the assistant reads.
 
-import { availability, localClock } from './hours.js';
+import { availability, describeHours, localClock } from './hours.js';
 
 export const phoneConfigured = (env) => Boolean(env.PHONE_SECRET);
 
@@ -43,8 +43,11 @@ export function menuText(menu, settings, at = Date.now()) {
   } else if (avail.asap) {
     out.push(`OPEN. Pickup as soon as possible is ready around ${clockText(avail.asap.at, settings.timezone_offset_minutes)} (about ${settings.prep_minutes} minutes).`);
   } else {
-    out.push('OPEN for orders at a later pickup time only (not yet cooking).');
+    out.push(`OPEN for orders at a later pickup time only (not yet cooking). ${avail.message}`);
   }
+  // The weekly hours, so the assistant can answer "when are you open?" in any state.
+  const week = describeHours(settings.hours).map((d) => `${d.name} ${d.text}`).join('; ');
+  out.push(`Opening hours: ${week}.`);
   out.push('Prices in XCG (guilders). Pay cash or card at pickup.');
   for (const cat of menu) {
     const items = cat.items.filter((i) => !i.archived);
