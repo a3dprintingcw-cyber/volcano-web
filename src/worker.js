@@ -1069,10 +1069,17 @@ async function handleApi(request, env, url, ctx) {
     const clock = localClock(Date.now(), settings.timezone_offset_minutes);
     // Everything from today's service, plus anything still open from before.
     // Orders still waiting for an online payment are not the kitchen's business yet.
+    // Two separate lookups joined with UNION, so each one uses an index
+    // (orders_venue_day and orders_venue_status). A single "day = ? OR status IN (...)"
+    // cannot use an index and read every order ever placed on each 5 second poll.
     const orders = await loadOrders(
       db,
-      "venue = ? AND (service_day = ? OR status IN ('new','preparing','ready')) AND status != 'awaiting_payment'",
-      [venue, clock.date]
+      `id IN (
+        SELECT id FROM orders WHERE venue = ? AND service_day = ? AND status != 'awaiting_payment'
+        UNION
+        SELECT id FROM orders WHERE venue = ? AND status IN ('new','preparing','ready')
+      )`,
+      [venue, clock.date, venue]
     );
     return json({
       venue,
