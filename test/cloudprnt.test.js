@@ -117,3 +117,29 @@ test('in local mode the printer gets no work over the internet', async () => {
   assert.deepEqual(await res.json(), { jobReady: false });
   assert.ok(db.rows.has('cloudprnt_seen'), 'the check-in is still noted');
 });
+
+test('kitchen phone mode: kept as its own mode, the printer gets no work over the internet', async () => {
+  const { printing, setPrinting, handleCloudPrnt } = await import('../src/cloudprnt.js');
+  const db = settingsDb();
+  await setPrinting(db, 'street', { mode: 'box' });
+  assert.equal((await printing(db)).mode, 'box');
+  await setPrinting(db, 'street', { mode: 'something else' });
+  assert.equal((await printing(db)).mode, 'cloud');
+  await setPrinting(db, 'street', { mode: 'box' });
+  const request = new Request('https://example.test/api/cloudprnt/x', { method: 'POST', body: JSON.stringify({ statusCode: '200 OK' }) });
+  const res = await handleCloudPrnt(request, new URL(request.url), db, async () => [], {}, 'street');
+  assert.deepEqual(await res.json(), { jobReady: false });
+});
+
+test('quiet check-ins from the kitchen phone are written at most once a minute', async () => {
+  const { noteLocal } = await import('../src/cloudprnt.js');
+  const db = settingsDb();
+  await noteLocal(db, 'street', { ok: true, status: 'waiting', quiet: true });
+  const first = db.rows.get('local_print_seen');
+  await new Promise((r) => setTimeout(r, 5));
+  await noteLocal(db, 'street', { ok: true, status: 'waiting', quiet: true });
+  assert.equal(db.rows.get('local_print_seen'), first);
+  // A change is always written straight away.
+  await noteLocal(db, 'street', { ok: false, status: 'printer not reachable', quiet: true });
+  assert.equal(JSON.parse(db.rows.get('local_print_seen')).ok, false);
+});

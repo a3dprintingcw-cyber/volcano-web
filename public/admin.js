@@ -819,13 +819,27 @@ function settingsView() {
               <p><b>${!seen ? 'Not connected yet.' : ago <= 2 ? `Connected, last checked in at ${seen.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ })}.` : `Not heard from since ${fmtStamp(Math.round(p.last_seen / 1000))}. Is the printer on?`}</b>
                 ${p.last_status ? ` Printer says: ${esc(p.last_status)}.` : ''} Tickets printed: ${num(p.printed)}.</p>
               <h3 class="m-sub">How tickets get to the printer</h3>
-              <label class="m-choice"><input type="radio" name="print_mode" value="cloud" ${p.mode !== 'local' ? 'checked' : ''}> <span><b>Through the internet</b><small>The printer checks in with the website every few seconds (CloudPRNT). Needs the internet line to be up.</small></span></label>
+              <label class="m-choice"><input type="radio" name="print_mode" value="cloud" ${p.mode !== 'local' && p.mode !== 'box' ? 'checked' : ''}> <span><b>Through the internet</b><small>The printer checks in with the website every few seconds (CloudPRNT). Needs the internet line to be up.</small></span></label>
               <label class="m-choice"><input type="radio" name="print_mode" value="local" ${p.mode === 'local' ? 'checked' : ''}> <span><b>From the kitchen iPad, over the restaurant's network</b><small>The kitchen board sends each ticket straight to the printer, the way Lightspeed does. The internet is only needed for orders to arrive. Needs the printer's certificate on the iPad once.</small></span></label>
+              ${
+                p.box_url
+                  ? `<label class="m-choice"><input type="radio" name="print_mode" value="box" ${p.mode === 'box' ? 'checked' : ''}> <span><b>From the kitchen phone, over the restaurant's network</b><small>An Android phone that stays in the kitchen fetches each ticket and sends it straight to the printer. No certificate needed. The internet is only needed for orders to arrive.</small></span></label>
+              <details class="dish-more" ${p.mode === 'box' ? 'open' : ''}><summary>Set up the kitchen phone</summary>
+                <label class="m-field">Paste this once in the Termux app on the phone <small>Install Termux first. Keep this private: it holds the phone's secret link.</small>
+                <textarea readonly rows="4" data-select>${esc(`pkg install -y python && curl -fsSL ${p.box_url.split('/api/')[0]}/printbox.py -o ~/printbox.py && echo '${p.box_url}' > ~/.printbox && python ~/printbox.py --install`)}</textarea></label></details>`
+                  : ''
+              }
               <label class="m-field">Printer address on the network <small>The printer's IP address, for example 192.168.1.6. Give the printer a fixed address in the router.</small>
                 <input type="text" id="printer_address" maxlength="80" autocomplete="off" inputmode="decimal" value="${esc(p.address || '')}"></label>
               <div><button class="btn-s" type="button" data-printer-save>Save printing settings</button></div>
               ${
-                p.mode === 'local'
+                p.mode === 'box'
+                  ? `<p class="muted">${
+                      p.local_last_seen
+                        ? `The kitchen phone last checked in at ${new Date(p.local_last_seen).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ })}${p.local_status ? ` (${esc(p.local_status)})` : ''}${p.local_ok ? '' : ': it could not reach the printer'}.`
+                        : 'The kitchen phone has not checked in yet.'
+                    }</p>`
+                  : p.mode === 'local'
                   ? `<p class="muted">${
                       p.local_last_seen
                         ? `The kitchen board last ${p.local_ok ? 'reached' : 'tried'} the printer at ${new Date(p.local_last_seen).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ })}${p.local_status ? ` (${esc(p.local_status)})` : ''}.`
@@ -1032,9 +1046,9 @@ function persist() {
 }
 
 app.addEventListener('click', async (event) => {
-  const el = event.target.closest('button, a[data-go], tr[data-order], input[data-select]');
+  const el = event.target.closest('button, a[data-go], tr[data-order], input[data-select], textarea[data-select]');
   if (!el) return;
-  if (el.matches('input[data-select]')) return el.select();
+  if (el.matches('input[data-select], textarea[data-select]')) return el.select();
   if (el.dataset.venue) return switchVenue(el.dataset.venue);
   if (el.dataset.go) {
     event.preventDefault();
@@ -1114,7 +1128,7 @@ app.addEventListener('click', async (event) => {
   if ('printerSave' in el.dataset) {
     const mode = app.querySelector('input[name="print_mode"]:checked')?.value || 'cloud';
     const address = app.querySelector('#printer_address')?.value || '';
-    const ok = await save(() => api('/api/admin/printer', { method: 'PUT', body: { venue: state.venue, mode, address } }), mode === 'local' ? 'Saved. Now switch on "Print from this screen" on the kitchen iPad' : 'Saved. The printer prints through the internet again');
+    const ok = await save(() => api('/api/admin/printer', { method: 'PUT', body: { venue: state.venue, mode, address } }), mode === 'local' ? 'Saved. Now switch on "Print from this screen" on the kitchen iPad' : mode === 'box' ? 'Saved. Tickets now print through the kitchen phone' : 'Saved. The printer prints through the internet again');
     if (ok) {
       state.printer = await api('/api/admin/printer').catch(() => state.printer);
       render();
