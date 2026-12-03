@@ -398,6 +398,14 @@ function printerWarning(data) {
       return `<p class="offline" role="alert">This screen cannot reach the printer${local.error ? ` (${esc(local.error)})` : ''}. Is the printer on and is this iPad on the Volcano Wi‑Fi? Tickets wait and print as soon as it is back.</p>`;
     return '';
   }
+  if (data.printing?.mode === 'box') {
+    const seen = data.printing.local_last_seen;
+    if (!seen || data.server_time * 1000 - seen > 2 * 60_000)
+      return '<p class="offline" role="alert">Website orders are not printing: the kitchen phone is not checking in. Is the phone on, on the Volcano Wi‑Fi and is the black Termux app open? Until it is back, tap "Print here (tablet)" on each order.</p>';
+    if (data.printing.local_ok === false)
+      return `<p class="offline" role="alert">The kitchen phone cannot reach the printer${data.printing.local_status ? ` (${esc(data.printing.local_status)})` : ''}. Is the printer on? Tickets wait and print as soon as it is back.</p>`;
+    return '';
+  }
   return data.printer_last_seen && data.server_time * 1000 - data.printer_last_seen > 3 * 60_000
     ? '<p class="offline" role="alert">The printer is offline: website orders are not printing. Turn the printer off and on. Until it is back, tap "Print here (tablet)" on each order.</p>'
     : '';

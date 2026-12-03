@@ -747,6 +747,10 @@ const freshConnection = (res) => res;
 const printerKey = async (env, venue = 'street') =>
   (await hmac(env.SESSION_SECRET, venueOf(venue) === 'rooftop' ? 'cloudprnt-rooftop-v1' : 'cloudprnt-v1')).slice(0, 32);
 
+// The kitchen phone (or any small computer) that fetches tickets and sends them to the printer
+// has its own secret link, so it needs no staff sign-in.
+const boxKey = async (env) => (await hmac(env.SESSION_SECRET, 'printbox-v1')).slice(0, 32);
+
 async function hmac(secret, message) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return toHex(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
@@ -904,6 +908,25 @@ async function handleApi(request, env, url, ctx) {
       if (match[1] === (await printerKey(env, venue))) return freshConnection(await handleCloudPrnt(request, url, db, loadOrders, await loadSettings(db, venue), venue));
     }
     return json({ error: 'Not found' }, 404);
+  }
+  // The kitchen phone: GET asks for the next ticket as printer bytes, POST says how sending went.
+  // Only the downstairs Star for now (the rooftop Epson speaks another printer language).
+  if ((match = path.match(/^\/api\/printbox\/([a-f0-9]{32})$/))) {
+    if (match[1] !== (await boxKey(env))) return json({ error: 'Not found' }, 404);
+    const venue = 'street';
+    const p = await printing(db, venue);
+    if (method === 'POST') {
+      const body = await readJson(request);
+      const ok = body.ok !== false;
+      if (ok && /^[kr]:[0-9a-f-]{36}$/.test(String(body.token || ''))) await markPrinted(db, body.token, venue);
+      await noteLocal(db, venue, { ok, status: body.status || (ok ? 'printed' : 'failed'), quiet: !body.token });
+      return json({ ok: true });
+    }
+    if (p.mode !== 'box') return json({ token: null, mode: p.mode, printer: p.address });
+    // The phone adds ?printer=down while it cannot reach the printer on the kitchen network.
+    const down = url.searchParams.get('printer') === 'down';
+    await noteLocal(db, venue, { ok: !down, status: down ? 'printer not reachable' : 'waiting', quiet: true });
+    return json({ ...(await localJob(db, loadOrders, await loadSettings(db, venue), venue)), mode: 'box', printer: p.address });
   }
   // The rooftop's Epson (Server Direct Print). Same secret link as the rooftop printer, other path.
   if ((match = path.match(/^\/api\/epson\/([a-f0-9]{32})$/))) {
@@ -1287,6 +1310,8 @@ async function handleApi(request, env, url, ctx) {
     await requireRole(request, env, 'admin');
     return json({
       url: `${url.origin}/api/cloudprnt/${await printerKey(env)}`,
+      // The link for the kitchen phone's print program.
+      box_url: `${url.origin}/api/printbox/${await boxKey(env)}`,
       ...(await printerStatus(db)),
       // The rooftop's own printer: a second Star printer with its own link.
       rooftop: {
