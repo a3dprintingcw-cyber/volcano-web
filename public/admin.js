@@ -823,10 +823,10 @@ function settingsView() {
               <label class="m-choice"><input type="radio" name="print_mode" value="local" ${p.mode === 'local' ? 'checked' : ''}> <span><b>From the kitchen iPad, over the restaurant's network</b><small>The kitchen board sends each ticket straight to the printer, the way Lightspeed does. The internet is only needed for orders to arrive. Needs the printer's certificate on the iPad once.</small></span></label>
               ${
                 p.box_url
-                  ? `<label class="m-choice"><input type="radio" name="print_mode" value="box" ${p.mode === 'box' ? 'checked' : ''}> <span><b>From the kitchen phone, over the restaurant's network</b><small>An Android phone that stays in the kitchen fetches each ticket and sends it straight to the printer. No certificate needed. The internet is only needed for orders to arrive.</small></span></label>
+                  ? `<label class="m-choice"><input type="radio" name="print_mode" value="box" ${p.mode === 'box' ? 'checked' : ''}> <span><b>From the kitchen phone, over the restaurant's network</b><small>An Android phone that stays in the restaurant fetches each ticket and sends it straight to the printer. No certificate needed. One phone can print for both Street Food and Experience: paste both setup commands on it. The internet is only needed for orders to arrive.</small></span></label>
               <details class="dish-more" ${p.mode === 'box' ? 'open' : ''}><summary>Set up the kitchen phone</summary>
                 <label class="m-field">Paste this once in the Termux app on the phone <small>Install Termux first. Keep this private: it holds the phone's secret link.</small>
-                <textarea readonly rows="4" data-select>${esc(`pkg install -y python && curl -fsSL ${p.box_url.split('/api/')[0]}/printbox.py -o ~/printbox.py && echo '${p.box_url}' > ~/.printbox && python ~/printbox.py --install`)}</textarea></label></details>`
+                <textarea readonly rows="4" data-select>${esc(`pkg install -y python && curl -fsSL ${p.box_url.split('/api/')[0]}/printbox.py -o ~/printbox.py && echo '${p.box_url}' >> ~/.printbox && python ~/printbox.py --install`)}</textarea></label></details>`
                   : ''
               }
               <label class="m-field">Printer address on the network <small>The printer's IP address, for example 192.168.1.6. Give the printer a fixed address in the router.</small>

@@ -9,7 +9,7 @@
 // No database change: what has been printed is kept in the settings table.
 
 import { formatMinutes, localClock } from './hours.js';
-import { kitchenPng, kitchenStarPrnt, receiptPng, receiptStarPrnt } from './receipt.js';
+import { kitchenPng, kitchenEscPos, kitchenStarPrnt, receiptEscPos, receiptPng, receiptStarPrnt } from './receipt.js';
 
 const WIDTH = 48; // characters per line on 80 mm paper
 const PRINTABLE = "status IN ('new','preparing','ready','done')";
@@ -418,7 +418,11 @@ export async function localJob(db, loadOrders, settings, venue = 'street') {
       continue;
     }
     const offset = settings.timezone_offset_minutes || 0;
-    const bytes = job.kind === 'r' ? receiptStarPrnt(order, offset) : kitchenStarPrnt(order, offset);
+    // The rooftop printer is an Epson (ESC/POS); the Star downstairs takes StarPRNT.
+    const bytes =
+      venue === 'rooftop'
+        ? job.kind === 'r' ? receiptEscPos(order, offset) : kitchenEscPos(order, offset)
+        : job.kind === 'r' ? receiptStarPrnt(order, offset) : kitchenStarPrnt(order, offset);
     return { token, kind: job.kind, number: order.number, data: base64(bytes) };
   }
   return { token: null };
