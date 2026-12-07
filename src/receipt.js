@@ -317,6 +317,35 @@ export const kitchenPng = (order, offsetMinutes) => toPng(drawKitchenTicket(orde
 export const kitchenStarPrnt = (order, offsetMinutes) => toStarPrnt(drawKitchenTicket(order, offsetMinutes));
 export const receiptStarPrnt = (order, offsetMinutes) => toStarPrnt(drawReceipt(order, offsetMinutes));
 
+// The same pictures for an Epson (ESC/POS), for the rooftop sushi printer.
+export const kitchenEscPos = (order, offsetMinutes) => toEscPos(drawKitchenTicket(order, offsetMinutes));
+export const receiptEscPos = (order, offsetMinutes) => toEscPos(drawReceipt(order, offsetMinutes));
+
+function toEscPos({ width, height, px }) {
+  const rowBytes = Math.ceil(width / 8);
+  const parts = [Uint8Array.of(0x1b, 0x40)]; // ESC @ initialise
+  const BAND = 200; // lines per raster command
+  for (let top = 0; top < height; top += BAND) {
+    const h = Math.min(BAND, height - top);
+    // GS v 0 m xL xH yL yH: raster bit image, m = 0 (normal size)
+    const head = [0x1d, 0x76, 0x30, 0, rowBytes & 0xff, rowBytes >> 8, h & 0xff, h >> 8];
+    const full = new Uint8Array(head.length + rowBytes * h);
+    full.set(head);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < width; x++)
+        if (px[(top + y) * width + x]) full[head.length + y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
+    parts.push(full);
+  }
+  parts.push(Uint8Array.of(0x1d, 0x56, 0x42, 0x03)); // GS V 66 3: feed and cut
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
 function toStarPrnt({ width, height, px }) {
   const rowBytes = Math.ceil(width / 8);
   const parts = [Uint8Array.of(0x1b, 0x40)]; // ESC @ initialise

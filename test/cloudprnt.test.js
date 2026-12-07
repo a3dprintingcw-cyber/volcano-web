@@ -143,3 +143,16 @@ test('quiet check-ins from the kitchen phone are written at most once a minute',
   await noteLocal(db, 'street', { ok: false, status: 'printer not reachable', quiet: true });
   assert.equal(JSON.parse(db.rows.get('local_print_seen')).ok, false);
 });
+
+test('the rooftop ticket for the kitchen phone is ESC/POS raster and ends with a cut', async () => {
+  const { kitchenEscPos, drawKitchenTicket } = await import('../src/receipt.js');
+  const o = { ...order, venue: 'rooftop' };
+  const bytes = kitchenEscPos(o, -240);
+  const { width, height } = drawKitchenTicket(o, -240);
+  assert.deepEqual([...bytes.slice(0, 2)], [0x1b, 0x40]);
+  // First band: GS v 0, normal size, 72 bytes per row (576 dots).
+  assert.deepEqual([...bytes.slice(2, 8)], [0x1d, 0x76, 0x30, 0, 72, 0]);
+  assert.deepEqual([...bytes.slice(-4)], [0x1d, 0x56, 0x42, 3]);
+  const bands = Math.ceil(height / 200);
+  assert.equal(bytes.length, 2 + bands * 8 + Math.ceil(width / 8) * height + 4);
+});

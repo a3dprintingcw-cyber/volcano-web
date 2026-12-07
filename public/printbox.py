@@ -2,11 +2,11 @@
 """Volcano kitchen print box.
 
 Runs on a phone (Termux on Android) or any small computer that stays in the kitchen.
-It asks the website for the next ticket and sends it straight to the Star printer
-over the restaurant's own network (port 9100). The printer itself no longer needs
-the internet.
+It asks the website for the next ticket and sends it straight to the printer over
+the restaurant's own network (port 9100): the Star downstairs, the Epson on the
+rooftop, or both. The printers themselves no longer need the internet.
 
-Setup (once):  echo 'https://.../api/printbox/<secret>' > ~/.printbox
+Setup (once):  echo 'https://.../api/printbox/<secret>' >> ~/.printbox   (one line per printer)
                python ~/printbox.py --install
 The link comes from Admin, Settings, Kitchen printer. Keep it private.
 """
@@ -31,15 +31,19 @@ def log(text):
     print(time.strftime('%H:%M:%S'), text, flush=True)
 
 
-def read_url():
-    for arg in sys.argv[1:]:
-        if arg.startswith('http'):
-            return arg.strip()
-    try:
-        with open(CONFIG) as f:
-            return f.read().strip()
-    except OSError:
+def read_urls():
+    """One link per venue. A phone can print for Street Food, for Experience, or for both."""
+    urls = [a.strip() for a in sys.argv[1:] if a.startswith('http')]
+    if not urls:
+        try:
+            with open(CONFIG) as f:
+                urls = [line.strip() for line in f if line.strip().startswith('http')]
+        except OSError:
+            pass
+    urls = list(dict.fromkeys(urls))  # the same link twice counts once
+    if not urls:
         sys.exit('No link found. Put the link from Admin, Settings in ' + CONFIG)
+    return urls
 
 
 def call(url, body=None, timeout=20):
@@ -72,15 +76,39 @@ def printer_up(address):
         return False
 
 
-def only_one():
-    """Keeps a second copy from starting (two copies would print every ticket twice)."""
-    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        lock.bind(('127.0.0.1', 47631))
-        lock.listen(1)
-    except OSError:
-        sys.exit(0)
-    return lock
+PIDFILE = os.path.join(HOME, '.printbox.pid')
+
+
+def only_one(take_over=False):
+    """Keeps a second copy from starting (two copies would print every ticket twice).
+    With take_over (setup was run again) the copy that is already running is stopped first."""
+    for attempt in range(2):
+        lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            lock.bind(('127.0.0.1', 47631))
+            lock.listen(1)
+            with open(PIDFILE, 'w') as f:
+                f.write(str(os.getpid()))
+            return lock
+        except OSError:
+            lock.close()
+            if not take_over or attempt:
+                sys.exit(0)
+            try:
+                os.kill(int(open(PIDFILE).read().strip()), 15)
+            except (OSError, ValueError):
+                pass
+            if shutil.which('pkill'):
+                # Older copies wrote no pid file. This process and the one that started it are left alone.
+                out = subprocess.run(['pgrep', '-f', 'printbox.py'], capture_output=True, text=True).stdout.split()
+                for pid in out:
+                    if pid.isdigit() and int(pid) not in (os.getpid(), os.getppid()):
+                        try:
+                            os.kill(int(pid), 15)
+                        except OSError:
+                            pass
+            time.sleep(2)
+    sys.exit(0)
 
 
 def install():
@@ -104,70 +132,86 @@ def install():
     log('Installed. The print box now starts whenever Termux opens.')
 
 
-def main():
-    if '--install' in sys.argv:
-        install()
-    url = read_url()
-    lock = only_one()  # noqa: F841 (kept open for as long as we run)
-    if shutil.which('termux-wake-lock'):
-        subprocess.call(['termux-wake-lock'])  # keeps Android from putting us to sleep
-    log('Volcano print box started. Leave this app open.')
+NAMES = {'street': 'Street Food', 'rooftop': 'Experience'}
 
-    printer_ok = True
-    last_check = 0.0
-    last_printed = None
-    said = None
 
-    def say(text):
-        nonlocal said
-        if text != said:
-            log(text)
-            said = text
+class Venue:
+    """One link: its printer state and what was last said about it."""
 
-    while True:
+    def __init__(self, url):
+        self.url = url
+        self.name = ''
+        self.printer_ok = True
+        self.last_check = 0.0
+        self.last_printed = None
+        self.said = None
+
+    def say(self, text):
+        if text != self.said:
+            log((self.name + ': ' if self.name else '') + text)
+            self.said = text
+
+    def step(self):
+        """Asks for one ticket and prints it. Returns True when something was printed."""
         try:
-            job = call(url + ('' if printer_ok else '?printer=down'))
+            job = call(self.url + ('' if self.printer_ok else '?printer=down'))
         except (urllib.error.URLError, OSError, ValueError) as err:
-            say(f'Cannot reach the website ({err}). Trying again.')
-            time.sleep(5)
-            continue
+            self.say(f'Cannot reach the website ({err}). Trying again.')
+            return False
 
+        self.name = NAMES.get(job.get('venue'), self.name)
         address = job.get('printer') or '192.168.1.6'
         if job.get('mode') != 'box':
-            say('Printing through this phone is switched off in Admin, Settings. Waiting.')
-            time.sleep(15)
-            continue
+            self.say('Printing through this phone is switched off in Admin, Settings. Waiting.')
+            return False
 
         token = job.get('token')
         if not token:
-            if time.time() - last_check > 60:
-                last_check = time.time()
-                printer_ok = printer_up(address)
-            say('Waiting for orders.' if printer_ok else f'Cannot reach the printer at {address}. Is it on?')
-            time.sleep(3)
-            continue
+            if time.time() - self.last_check > 60:
+                self.last_check = time.time()
+                self.printer_ok = printer_up(address)
+            self.say('Waiting for orders.' if self.printer_ok else f'Cannot reach the printer at {address}. Is it on?')
+            return False
 
-        if token != last_printed:
+        if token != self.last_printed:
             try:
                 send_to_printer(address, base64.b64decode(job.get('data') or ''))
             except OSError as err:
-                printer_ok = False
-                say(f'Cannot reach the printer at {address} ({err}). The ticket waits.')
+                self.printer_ok = False
+                self.say(f'Cannot reach the printer at {address} ({err}). The ticket waits.')
                 try:
-                    call(url, {'ok': False, 'status': f'printer not reachable: {err}'[:100]})
+                    call(self.url, {'ok': False, 'status': f'printer not reachable: {err}'[:100]})
                 except (urllib.error.URLError, OSError, ValueError):
                     pass
-                time.sleep(5)
-                continue
-            printer_ok = True
-            last_printed = token
-            said = None
-            log(f"Printed {'receipt' if job.get('kind') == 'r' else 'kitchen ticket'} for order {job.get('number')}.")
+                return False
+            self.printer_ok = True
+            self.last_printed = token
+            self.said = None
+            log(f"{self.name + ': ' if self.name else ''}Printed {'receipt' if job.get('kind') == 'r' else 'kitchen ticket'} for order {job.get('number')}.")
 
         # Tell the website it printed. If this fails, the same token comes back and is not printed twice.
         try:
-            call(url, {'token': token, 'ok': True, 'status': 'printed'})
+            call(self.url, {'token': token, 'ok': True, 'status': 'printed'})
         except (urllib.error.URLError, OSError, ValueError):
+            pass
+        return True
+
+
+def main():
+    setup = '--install' in sys.argv
+    if setup:
+        install()
+    venues = [Venue(url) for url in read_urls()]
+    lock = only_one(take_over=setup)  # noqa: F841 (kept open for as long as we run)
+    if shutil.which('termux-wake-lock'):
+        subprocess.call(['termux-wake-lock'])  # keeps Android from putting us to sleep
+    log(f"Volcano print box started for {len(venues)} printer{'s' if len(venues) != 1 else ''}. Leave this app open.")
+
+    while True:
+        printed = False
+        for venue in venues:
+            printed = venue.step() or printed
+        if not printed:
             time.sleep(3)
 
 
