@@ -279,9 +279,9 @@ export async function handleCloudPrnt(request, url, db, loadOrders, settings, ve
       // A malformed status report still gets an answer.
     }
     await noteSeen(db, status, venue);
-    // In local mode the kitchen board prints over the restaurant's own network; the printer's
+    // In local and box mode tickets reach the printer over the restaurant's own network; the printer's
     // check-ins over the internet are still noted, but it gets no work from here.
-    if ((await printing(db, venue)).mode === 'local') return json({ jobReady: false });
+    if ((await printing(db, venue)).mode !== 'cloud') return json({ jobReady: false });
     const token = await nextJob(db, venue);
     if (!token) return json({ jobReady: false });
     // Both the kitchen ticket and the customer receipt go as a picture if the printer takes one,
@@ -361,7 +361,10 @@ export async function handleCloudPrnt(request, url, db, loadOrders, settings, ve
 
 export const DEFAULT_PRINTER_ADDRESS = { street: '192.168.1.6', rooftop: '192.168.1.8' };
 
-// How this venue prints: 'cloud' (the printer checks in with the website) or 'local' (the board prints).
+// How this venue prints: 'cloud' (the printer checks in with the website), 'local' (the board prints)
+// or 'box' (a phone or small computer in the kitchen fetches the tickets and sends them to the printer).
+const MODES = ['cloud', 'local', 'box'];
+const modeOf = (mode) => (MODES.includes(mode) ? mode : 'cloud');
 export async function printing(db, venue = 'street') {
   const [mode, address, local] = await Promise.all([
     getSetting(db, pk(venue, 'print_mode'), 'cloud'),
@@ -369,7 +372,7 @@ export async function printing(db, venue = 'street') {
     getSetting(db, pk(venue, 'local_print_seen'), null),
   ]);
   return {
-    mode: mode === 'local' ? 'local' : 'cloud',
+    mode: modeOf(mode),
     address: String(address || DEFAULT_PRINTER_ADDRESS[venue === 'rooftop' ? 'rooftop' : 'street']),
     local_last_seen: local ? local.at : null,
     local_status: local ? local.status : '',
@@ -378,7 +381,7 @@ export async function printing(db, venue = 'street') {
 }
 
 export async function setPrinting(db, venue, { mode, address }) {
-  if (mode !== undefined) await putSetting(db, pk(venue, 'print_mode'), mode === 'local' ? 'local' : 'cloud');
+  if (mode !== undefined) await putSetting(db, pk(venue, 'print_mode'), modeOf(mode));
   if (address !== undefined) {
     const a = String(address || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     if (a && !/^[a-z0-9.-]{1,80}$/i.test(a)) throw new Error('That does not look like a printer address.');
@@ -387,7 +390,12 @@ export async function setPrinting(db, venue, { mode, address }) {
 }
 
 // The board says how its last send went. Kept the same way as the printer's own check-ins.
-export async function noteLocal(db, venue, { ok, status }) {
+// A check-in that says the same as the last one is only written once a minute.
+export async function noteLocal(db, venue, { ok, status, quiet = false }) {
+  if (quiet) {
+    const last = await getSetting(db, pk(venue, 'local_print_seen'), null);
+    if (last && Date.now() - last.at < 60_000 && Boolean(last.ok) === Boolean(ok) && last.status === String(status || '').slice(0, 120)) return;
+  }
   await putSetting(db, pk(venue, 'local_print_seen'), { at: Date.now(), ok: Boolean(ok), status: String(status || '').slice(0, 120) });
 }
 
