@@ -381,7 +381,7 @@ INSERT INTO items (id, category_id, name, description, price_cents, image, alcoh
 INSERT INTO option_groups (id, item_id, name, min_choices, max_choices, sort) VALUES (87, 49, 'Alcohol', 0, 1, 0);
 INSERT INTO options (id, group_id, name, price_cents, alcohol, available, sort) VALUES (233, 87, 'Add alcohol', 500, 1, 1, 0);
 INSERT INTO categories (id, slug, name, note, sort) VALUES (9, 'specials', 'Specials', '', -1);
-INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort, days, ends_on) VALUES (50, 9, 'Mac ''N Crisp Loaded Fries', 'Special: crispy chicken, fries, mac & cheese, lava sauce & volcano sauce', 2499, 'mac-n-crisp', 0, 1, 0, '', '2026-12-30');
+INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort, days, ends_on) VALUES (50, 9, 'Mac ''N Crisp Loaded Fries', 'Crispy chicken, fries, mac & cheese, lava sauce & volcano sauce', 2499, 'mac-n-crisp', 0, 1, 0, '', '2026-12-30');
 INSERT INTO option_groups (id, item_id, name, min_choices, max_choices, sort) VALUES (88, 50, 'Fries', 0, 1, 0);
 INSERT INTO options (id, group_id, name, price_cents, alcohol, available, sort) VALUES (234, 88, 'Upgrade to Cajun fries', 300, 0, 1, 0);
 INSERT INTO option_groups (id, item_id, name, min_choices, max_choices, sort) VALUES (89, 50, 'Leave out', 0, 3, 1);

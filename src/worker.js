@@ -228,6 +228,8 @@ async function loadMenu(db, { withArchived = false, venue = null, onDay = null }
       available: !!i.available,
       archived: !!i.archived,
       special: describeSpecial(i.days || '', i.ends_on || ''),
+      days: i.days || '',
+      ends_on: i.ends_on || '',
       groups: itemGroups,
     });
   }
@@ -240,6 +242,29 @@ async function loadMenu(db, { withArchived = false, venue = null, onDay = null }
     items: itemsByCat.get(c.id) || [],
   }));
   return onDay ? sections.filter((c) => c.items.length) : sections;
+}
+
+// Day specials of the other days of the week, soonest first: shown to customers as
+// "coming up" next to today's special. Only a teaser, they cannot be ordered today.
+async function upcomingSpecials(db, venue, clock) {
+  const rows = await db
+    .prepare(
+      `SELECT i.name, i.price_cents, i.image, i.days, i.ends_on FROM items i JOIN categories c ON c.id = i.category_id
+       WHERE c.venue = ? AND i.archived = 0 AND i.available = 1 AND i.days != ''`
+    )
+    .bind(venueOf(venue))
+    .all();
+  const out = [];
+  for (const row of rows.results) {
+    for (const d of String(row.days).split(',').map((x) => Number(x.trim()))) {
+      const ahead = (d - clock.weekday + 7) % 7;
+      if (ahead === 0 || !Number.isInteger(d)) continue;
+      const date = new Date(Date.parse(`${clock.date}T00:00:00Z`) + ahead * 86_400_000).toISOString().slice(0, 10);
+      if (row.ends_on && date > row.ends_on) continue;
+      out.push({ name: row.name, price_cents: row.price_cents, photo: photoUrls(row.image), weekday: d, days_ahead: ahead });
+    }
+  }
+  return out.sort((a, b) => a.days_ahead - b.days_ahead);
 }
 
 // Today in Curaçao, for the day specials.
@@ -953,6 +978,7 @@ async function handleApi(request, env, url, ctx) {
       availability: availability(settings, Date.now()),
       menu,
       popular: await popularItems(db, settings, menu, venue),
+      upcoming: await upcomingSpecials(db, venue, menuDay(settings)),
     });
   }
   if ((match = path.match(/^\/api\/photos\/([0-9a-f-]{36})\/(small|large)$/)) && method === 'GET') {

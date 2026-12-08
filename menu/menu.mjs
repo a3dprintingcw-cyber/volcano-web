@@ -217,7 +217,7 @@ export const menu = [
         name: "Mac 'N Crisp Loaded Fries",
         price: 24.99,
         image: 'mac-n-crisp',
-        desc: 'Special: crispy chicken, fries, mac & cheese, lava sauce & volcano sauce',
+        desc: 'Crispy chicken, fries, mac & cheese, lava sauce & volcano sauce',
         endsOn: '2026-12-30',
       },
     ],
