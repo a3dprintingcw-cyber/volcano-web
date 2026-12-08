@@ -131,7 +131,8 @@ async function runTool(call, message, env, ctx, deps) {
   const venue = venueOf(call.args.venue);
 
   if (call.name === 'get_menu') {
-    const [settings, menu] = await Promise.all([loadSettings(db, venue), loadMenu(db, { venue })]);
+    const settings = await loadSettings(db, venue);
+    const menu = await loadMenu(db, { venue, onDay: localClock(Date.now(), settings.timezone_offset_minutes) });
     return menuText(menu, settings);
   }
 

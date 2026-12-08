@@ -22,12 +22,12 @@ export function rooftopInserts() {
   rooftopMenu.forEach((cat, ci) => {
     const catId = CAT_BASE + ci + 1;
     out.push(
-      `INSERT INTO categories (id, slug, name, note, sort, venue) VALUES (${catId}, ${q(`rooftop-${cat.slug}`)}, ${q(cat.name)}, ${q(cat.note || '')}, ${CAT_BASE + ci}, 'rooftop');`
+      `INSERT INTO categories (id, slug, name, note, sort, venue) VALUES (${catId}, ${q(`rooftop-${cat.slug}`)}, ${q(cat.name)}, ${q(cat.note || '')}, ${cat.sort ?? CAT_BASE + ci}, 'rooftop');`
     );
     cat.items.forEach((item, ii) => {
       itemId += 1;
       out.push(
-        `INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort) VALUES (${itemId}, ${catId}, ${q(item.name)}, ${q(item.desc || '')}, ${cents(item.price || 0)}, ${q(item.image || '')}, ${item.alcohol ? 1 : 0}, 1, ${ii});`
+        `INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort, days, ends_on) VALUES (${itemId}, ${catId}, ${q(item.name)}, ${q(item.desc || '')}, ${cents(item.price || 0)}, ${q(item.image || '')}, ${item.alcohol ? 1 : 0}, 1, ${ii}, ${q(item.days || '')}, ${q(item.endsOn || '')});`
       );
       (item.groups || []).forEach((group, gi) => {
         groupId += 1;

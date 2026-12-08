@@ -2,7 +2,7 @@
 // One Cloudflare Worker serves the website files (from /public) and the API (/api/*).
 // Data lives in a D1 database bound as DB.
 
-import { availability, describeHours, localClock } from './hours.js';
+import { availability, describeHours, describeSpecial, localClock, shownToday } from './hours.js';
 import { dayReport, parseRecipients, reportEmail, reportReady, sendDueReport, sendReport } from './report.js';
 import { kitchenSubscribe, kitchenSubscribed, notificationFor, notifyKitchen, notifyOrder, validEndpoint, vapidKeys } from './push.js';
 import { handleCloudPrnt, localJob, markPrinted, noteLocal, printerStatus, printing, queueReprint, setPrinting } from './cloudprnt.js';
@@ -170,7 +170,9 @@ const photoUrls = (image) => {
   return { small: `/img/${image}-420.webp`, large: `/img/${image}-900.webp` };
 };
 
-async function loadMenu(db, { withArchived = false, venue = null } = {}) {
+// onDay: a localClock() result. When given (customers, orders, the phone), day specials that
+// are not sold that day are left out, and so are sections left empty by that.
+async function loadMenu(db, { withArchived = false, venue = null, onDay = null } = {}) {
   const [cats, items, groups, options] = await db.batch([
     venue ? db.prepare('SELECT * FROM categories WHERE venue = ? ORDER BY sort').bind(venueOf(venue)) : db.prepare('SELECT * FROM categories ORDER BY sort'),
     db.prepare(`SELECT * FROM items ${withArchived ? '' : 'WHERE archived = 0'} ORDER BY category_id, sort`),
@@ -202,6 +204,7 @@ async function loadMenu(db, { withArchived = false, venue = null } = {}) {
   }
   const itemsByCat = new Map();
   for (const i of items.results) {
+    if (onDay && !shownToday(i.days, i.ends_on, onDay)) continue;
     const itemGroups = groupsByItem.get(i.id) || [];
     // Lowest price a customer can pay: base price plus the cheapest required choices.
     let from = i.price_cents;
@@ -224,10 +227,11 @@ async function loadMenu(db, { withArchived = false, venue = null } = {}) {
       alcohol: !!i.alcohol,
       available: !!i.available,
       archived: !!i.archived,
+      special: describeSpecial(i.days || '', i.ends_on || ''),
       groups: itemGroups,
     });
   }
-  return cats.results.map((c) => ({
+  const sections = cats.results.map((c) => ({
     id: c.id,
     slug: c.slug,
     name: c.name,
@@ -235,7 +239,11 @@ async function loadMenu(db, { withArchived = false, venue = null } = {}) {
     venue: c.venue || 'street',
     items: itemsByCat.get(c.id) || [],
   }));
+  return onDay ? sections.filter((c) => c.items.length) : sections;
 }
+
+// Today in Curaçao, for the day specials.
+const menuDay = (settings) => localClock(Date.now(), settings.timezone_offset_minutes);
 
 // Best sellers of the last 30 days, for the "Popular" section.
 // Shown only once there are enough real orders for it to mean something.
@@ -377,7 +385,8 @@ async function createOrder(request, env, ctx, extra = {}) {
   // Downstairs or the rooftop. The menu, hours and switches of that venue apply,
   // so a dish from the other menu cannot end up in this order.
   const venue = venueOf(body.venue);
-  const [settings, menu] = await Promise.all([loadSettings(db, venue), loadMenu(db, { venue })]);
+  const settings = await loadSettings(db, venue);
+  const menu = await loadMenu(db, { venue, onDay: menuDay(settings) });
   const avail = availability(settings, Date.now());
   if (!avail.can_order) throw new HttpError(409, avail.message);
 
@@ -937,7 +946,8 @@ async function handleApi(request, env, url, ctx) {
   // Public
   if (path === '/api/menu' && method === 'GET') {
     const venue = venueOf(url.searchParams.get('venue'));
-    const [settings, menu] = await Promise.all([loadSettings(db, venue), loadMenu(db, { venue })]);
+    const settings = await loadSettings(db, venue);
+    const menu = await loadMenu(db, { venue, onDay: menuDay(settings) });
     return json({
       info: publicInfo(settings, env),
       availability: availability(settings, Date.now()),

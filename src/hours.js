@@ -116,3 +116,29 @@ export function describeHours(hours) {
     text: hours[day] ? `${formatMinutes(hours[day].open)} to ${formatMinutes(hours[day].close)}` : 'Closed',
   }));
 }
+
+// Day specials: a dish can be limited to certain weekdays and/or end on a date.
+// days: '' (every day) or weekday numbers joined by commas, 0 = Sunday, e.g. '2' or '2,4'.
+// endsOn: '' (no end) or the last service day it is sold, 'YYYY-MM-DD' in local time.
+// clock: the result of localClock() for now.
+export function shownToday(days, endsOn, clock) {
+  if (endsOn && clock.date > endsOn) return false;
+  if (!days) return true;
+  return String(days)
+    .split(',')
+    .map((d) => Number(d.trim()))
+    .includes(clock.weekday);
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// Short wording for the manager page, e.g. "Tuesdays only, until 30 Dec 2026".
+export function describeSpecial(days, endsOn) {
+  const parts = [];
+  if (days) parts.push(`${String(days).split(',').map((d) => `${WEEKDAY_NAMES[Number(d)]}s`).join(' and ')} only`);
+  if (endsOn) {
+    const [y, m, d] = endsOn.split('-').map(Number);
+    const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1];
+    parts.push(`until ${d} ${month} ${y}`);
+  }
+  return parts.join(', ');
+}

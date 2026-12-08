@@ -207,6 +207,21 @@ export const menu = [
       { name: 'Frozen', price: 20, image: 'cocktail', groups: [one('Alcohol', [{ name: 'Add alcohol', price: 5, alcohol: true }], { required: false })] },
     ],
   },
+  {
+    // Limited time specials. endsOn = the last day it is sold (Curaçao time).
+    slug: 'specials',
+    name: 'Specials',
+    sort: -1,
+    items: [
+      {
+        name: "Mac 'N Crisp Loaded Fries",
+        price: 24.99,
+        image: 'mac-n-crisp',
+        desc: 'Special: crispy chicken, fries, mac & cheese, lava sauce & volcano sauce',
+        endsOn: '2026-12-30',
+      },
+    ],
+  },
 ];
 
 // ---------- customising a dish ----------
@@ -230,6 +245,7 @@ export const REMOVABLE = {
   'Cheese Steak Kapsalon': ['Cheese', 'Lettuce', 'Garlic'],
   'Chicken Kapsalon': ['Cheese', 'Lettuce', 'Garlic'],
   'Lomitu Kapsalon': ['Cheese', 'Lettuce', 'Garlic'],
+  "Mac 'N Crisp Loaded Fries": ['Mac & cheese', 'Lava sauce', 'Volcano sauce'],
 };
 
 // Dishes served on fries, where the menu's "upgrade to Cajun fries" applies.
@@ -243,6 +259,7 @@ export const CAJUN_UPGRADE = [
   'Cheese Steak Kapsalon',
   'Chicken Kapsalon',
   'Lomitu Kapsalon',
+  "Mac 'N Crisp Loaded Fries",
 ];
 
 // These were added after the first menu load, so they are also applied to the live
