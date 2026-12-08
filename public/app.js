@@ -1,6 +1,6 @@
 // Customer ordering site: menu, item choices, cart and checkout.
 import { api, esc, money, store } from '/shared.js';
-import { hoursText, noticeText, t, translatePage } from '/i18n.js';
+import { formatTime, hoursText, noticeText, t, translatePage } from '/i18n.js';
 
 translatePage();
 
@@ -46,7 +46,7 @@ const LAST_CART_KEY = () => keyFor('volcano_last_cart_v1');
 const menuUrl = () => (venue === 'rooftop' ? '/api/menu?venue=rooftop' : '/api/menu');
 
 const $ = (id) => document.getElementById(id);
-const state = { menu: [], items: new Map(), info: null, availability: null, cart: store.get(CART_KEY(), []), section: null };
+const state = { menu: [], items: new Map(), specials: [], upcoming: [], info: null, availability: null, cart: store.get(CART_KEY(), []), section: null };
 
 // Logo, wording and colours for the chosen venue.
 function applyVenue() {
@@ -100,6 +100,9 @@ function switchVenue(next) {
   state.cart = store.get(CART_KEY(), []);
   state.section = null;
   state.menu = [];
+  state.specials = [];
+  $('spotlight').hidden = true;
+  document.body.classList.remove('has-special');
   applyVenue();
   $('menu').setAttribute('aria-busy', 'true');
   $('menu').innerHTML = `<p class="loading">${t('menu.loading')}</p>`;
@@ -136,6 +139,8 @@ async function load() {
     state.availability = data.availability;
     state.items = new Map();
     for (const cat of data.menu) for (const item of cat.items) state.items.set(item.id, item);
+    state.specials = [...state.items.values()].filter(isSpecial);
+    state.upcoming = data.upcoming || [];
     // Drop cart lines whose item or options have left the menu.
     state.cart = state.cart.filter((line) => {
       const item = state.items.get(line.item_id);
@@ -182,6 +187,7 @@ function renderPage() {
 
   // The menu shows one section at a time. Which one is open is kept in the
   // address (#tacos), so a shared link or the back button lands on the same section.
+  renderSpotlight();
   const wanted = state.section || location.hash.slice(1);
   state.section = (state.menu.find((c) => c.slug === wanted) || state.menu[0]).slug;
   renderSection();
@@ -194,7 +200,7 @@ function renderSection() {
   $('cats').innerHTML = state.menu
     .map(
       (c) =>
-        `<button type="button" role="tab" id="tab-${c.slug}" data-section="${c.slug}" aria-selected="${c.slug === cat.slug}" aria-controls="menu">${esc(c.name)}</button>`
+        `<button type="button" role="tab" id="tab-${c.slug}" data-section="${c.slug}" class="${isSpecialsSection(c) ? 'is-special' : ''}" aria-selected="${c.slug === cat.slug}" aria-controls="menu">${esc(c.name)}</button>`
     )
     .join('');
   const main = $('menu');
@@ -204,8 +210,13 @@ function renderSection() {
     <section class="section">
       <h2>${esc(cat.name)}</h2>
       ${cat.note ? `<p class="section-note">${esc(cat.note)}</p>` : ''}
-      <ul class="items">${cat.items.map(itemRow).join('')}</ul>
+      ${
+        isSpecialsSection(cat)
+          ? `<div class="specials">${cat.items.map((item) => specialCard(item)).join('')}</div>${comingUp()}`
+          : `<ul class="items">${cat.items.map(itemRow).join('')}</ul>`
+      }
     </section>`;
+  tickSpecials();
   // Keep the open tab in view inside the tab bar, without moving the page.
   const bar = $('cats');
   const tab = $(`tab-${cat.slug}`);
@@ -243,6 +254,108 @@ window.addEventListener('popstate', () => {
   const slug = location.hash.slice(1);
   const known = state.menu.some((c) => c.slug === slug);
   openSection(known ? slug : state.menu[0].slug, { fromHistory: true });
+});
+
+// ---------- specials ----------
+// A special is a dish sold only on certain weekdays (days) or until a date (ends_on).
+// It gets a poster of its own: big photo, price sticker and a burning fuse that shows
+// how much time is left to order it.
+
+const isSpecial = (item) => !!(item.days || item.ends_on);
+const isSpecialsSection = (cat) => /(^|-)specials$/.test(cat.slug);
+
+// The clock in Curaçao (UTC-4 all year), whatever the phone is set to.
+function curacaoNow() {
+  const d = new Date(Date.now() - 240 * 60_000);
+  return { weekday: d.getUTCDay(), minutes: d.getUTCHours() * 60 + d.getUTCMinutes(), date: d.toISOString().slice(0, 10) };
+}
+
+const duration = (minutes) => (minutes >= 60 ? t('special.hm', { h: Math.floor(minutes / 60), m: minutes % 60 }) : t('special.m', { m: Math.max(1, minutes) }));
+
+// What the fuse says for this special right now: the wording and how much of the fuse is left (0 to 1).
+function specialClock(item) {
+  const now = curacaoNow();
+  const hours = (state.info.hours || []).find((h) => h.day === now.weekday);
+  const open = hours && hours.open != null ? hours.open : null;
+  const close = hours && hours.close != null ? hours.close : null;
+  const daysLeft = item.ends_on ? Math.round((Date.parse(item.ends_on) - Date.parse(now.date)) / 86_400_000) : 0;
+  if (!item.days && daysLeft > 0) {
+    return { text: daysLeft === 1 ? t('special.day_left') : t('special.days_left', { n: daysLeft }), left: Math.min(1, (daysLeft + 1) / 21) };
+  }
+  // Sold today only (a day special, or the last day of a dated one): the fuse burns through tonight's opening hours.
+  if (open == null) return { text: '', left: 1 };
+  if (now.minutes < open) return { text: t('special.tonight', { time: formatTime(open) }), left: 1 };
+  if (now.minutes >= close) return { text: '', left: 0.04 };
+  const left = close - now.minutes;
+  return { text: t(item.days ? 'special.left_today' : 'special.last_day', { time: duration(left) }), left: Math.max(0.04, left / (close - open)) };
+}
+
+function specialCard(item, { lead = false } = {}) {
+  const clock = specialClock(item);
+  const [, amount] = money(item.from_cents).split(' ');
+  const photo = item.photo
+    ? `<span class="special-photo"><img src="${esc(item.photo.large)}" alt="" ${lead ? 'fetchpriority="high"' : 'loading="lazy"'}></span>`
+    : '';
+  return `
+    <button class="special ${item.photo ? '' : 'no-photo'} ${item.available ? '' : 'is-out'}" type="button" data-item="${item.id}" data-special="${item.id}" ${item.available ? '' : 'disabled'}>
+      ${photo}
+      <span class="special-sticker" aria-hidden="true">${item.available ? `<b class="${amount.length > 3 ? 'is-long' : ''}">${esc(amount)}</b><small>XCG</small>` : `<small>${t('menu.sold_out')}</small>`}</span>
+      <span class="special-body">
+        <span class="special-tag">${t(item.days ? 'special.today' : 'special.limited')}</span>
+        <span class="special-name">${esc(item.name)}</span>
+        ${item.description ? `<span class="special-desc">${esc(item.description)}</span>` : ''}
+        <span class="visually-hidden">${money(item.from_cents)}.</span>
+        <span class="fuse" aria-hidden="true"><span class="fuse-spark"><i></i><i></i><i></i></span></span>
+        <span class="special-foot">
+          <span class="special-left" data-left>${esc(clock.text)}</span>
+          ${item.available ? `<span class="special-cta">${t('special.cta')}</span>` : ''}
+        </span>
+      </span>
+    </button>`;
+}
+
+// The other days' specials, as a row to look forward to. They cannot be ordered today.
+function comingUp() {
+  if (!state.upcoming.length) return '';
+  return `
+    <div class="coming">
+      <h3>${t('special.coming')}</h3>
+      <ul>${state.upcoming
+        .map(
+          (u) => `
+        <li>
+          ${u.photo ? `<img src="${esc(u.photo.small)}" alt="" loading="lazy" width="84" height="84">` : ''}
+          <span><b>${u.days_ahead === 1 ? t('special.tomorrow') : t(`day.${u.weekday}`)}</b>${esc(u.name)}<em>${money(u.price_cents)}</em></span>
+        </li>`
+        )
+        .join('')}</ul>
+    </div>`;
+}
+
+// The special takes the place of the big photo at the top of the page.
+function renderSpotlight() {
+  const host = $('spotlight');
+  const lead = state.specials.find((i) => i.available) || state.specials[0];
+  document.body.classList.toggle('has-special', !!lead);
+  host.hidden = !lead;
+  host.innerHTML = lead ? specialCard(lead, { lead: true }) : '';
+}
+
+// Keeps the countdown and the fuse of every special on screen up to date.
+function tickSpecials() {
+  for (const card of document.querySelectorAll('[data-special]')) {
+    const item = state.items.get(Number(card.dataset.special));
+    if (!item) continue;
+    const clock = specialClock(item);
+    card.querySelector('[data-left]').textContent = clock.text;
+    card.querySelector('.fuse').style.setProperty('--left', clock.left);
+  }
+}
+setInterval(tickSpecials, 30_000);
+
+$('spotlight').addEventListener('click', (event) => {
+  const card = event.target.closest('[data-item]');
+  if (card) openItem(Number(card.dataset.item));
 });
 
 function itemRow(item) {
