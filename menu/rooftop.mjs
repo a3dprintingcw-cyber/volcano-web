@@ -83,6 +83,28 @@ export const rooftopMenu = [
       roll('Kaiyo Roll (raw)', 32, 'No rice. Chunky premium fresh salmon, crab salad, avocado, cured fish roe, sesame, spicy mayo'),
     ],
   },
+  {
+    // Sushi of the day (December 2026 poster). Each dish only shows on its weekday.
+    // days: 0 = Sunday ... 6 = Saturday. Monday the rooftop is closed.
+    slug: 'specials',
+    name: 'Sushi of the Day',
+    sort: 99,
+    items: [
+      { ...roll('Tuesday in California', 18, 'California roll. Sushi of the day'), image: 'sushi-tuesday', days: '2' },
+      {
+        name: 'Eruption',
+        price: 125,
+        image: 'sushi-wednesday',
+        alcohol: true,
+        desc: 'Tempura Yummy roll, Tempura Tiger roll and Dynamite roll, plus a bottle. Sushi of the day',
+        days: '3',
+      },
+      { ...roll('Quiero Platano', 24, 'Latin roll (cooked). Sushi of the day'), image: 'sushi-thursday', days: '4' },
+      { ...roll('Fried Tokyo', 30, 'Tempura Tokyo roll (cooked). Sushi of the day'), image: 'sushi-friday', days: '5' },
+      { ...roll('Sumo Eating', 34, 'Sumo roll (raw). Sushi of the day'), image: 'sushi-saturday', days: '6' },
+      { ...roll('Fresh Catch Tuna', 22, 'Spicy tuna roll (raw). Sushi of the day'), image: 'sushi-sunday', days: '0' },
+    ],
+  },
 ];
 
 // Rooftop settings, kept in the settings table under the key "rooftop".

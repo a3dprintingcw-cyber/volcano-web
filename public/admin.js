@@ -713,8 +713,8 @@ function dishCard(item) {
   return `<div class="dish ${item.available ? '' : 'is-out'}" data-dish="${item.id}">
     <div class="dish-row">
       ${item.photo ? `<img class="dish-thumb" src="${esc(item.photo.small)}" alt="" loading="lazy">` : '<span class="dish-thumb">No photo</span>'}
-      <span class="dish-name">${esc(item.name)}<small>${esc(item.description || '')}</small></span>
-      <span class="dish-price">${fixedPrice ? `XCG <input type="number" min="0" max="1000" step="0.5" inputmode="decimal" value="${item.price_cents / 100}" data-price="items" data-id="${item.id}" aria-label="Price of ${esc(item.name)} in guilders">` : 'Priced by size'}</span>
+      <span class="dish-name">${esc(item.name)}<small>${item.special ? `<b>${esc(item.special)}.</b> ` : ''}${esc(item.description || '')}</small></span>
+      <span class="dish-price">${fixedPrice ? `XCG <input type="number" min="0" max="1000" step="0.01" inputmode="decimal" value="${item.price_cents / 100}" data-price="items" data-id="${item.id}" aria-label="Price of ${esc(item.name)} in guilders">` : 'Priced by size'}</span>
       <label class="toggle"><input type="checkbox" data-available="items" data-id="${item.id}" ${item.available ? 'checked' : ''}><span><small>${item.available ? 'On the menu' : 'Sold out'}</small></span></label>
     </div>
     <details class="dish-more" data-dish-more="${item.id}" ${state.openDishes.has(item.id) ? 'open' : ''}>
@@ -735,7 +735,7 @@ function dishCard(item) {
                   (g) => `<h4>${esc(g.name)}</h4>${g.options
                     .map(
                       (o) => `<div class="opt-row"><span>${esc(o.name)}</span>
-                      <span class="dish-price">+ <input type="number" min="0" max="1000" step="0.5" inputmode="decimal" value="${o.price_cents / 100}" data-price="options" data-id="${o.id}" aria-label="Extra price of ${esc(o.name)}"></span>
+                      <span class="dish-price">+ <input type="number" min="0" max="1000" step="0.01" inputmode="decimal" value="${o.price_cents / 100}" data-price="options" data-id="${o.id}" aria-label="Extra price of ${esc(o.name)}"></span>
                       <label class="toggle"><input type="checkbox" data-available="options" data-id="${o.id}" ${o.available ? 'checked' : ''}><span><small>${o.available ? 'Available' : 'Sold out'}</small></span></label></div>`
                     )
                     .join('')}`
@@ -753,7 +753,7 @@ function addDishForm() {
       <label class="m-field">Menu section <select name="category_id" required>${venueMenu().map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
       <label class="m-field">Name <input type="text" name="name" maxlength="60" required></label>
       <label class="m-field">Description <input type="text" name="description" maxlength="200"></label>
-      <label class="m-field">Price in guilders <input type="number" name="price" min="1" max="1000" step="0.5" inputmode="decimal" required></label>
+      <label class="m-field">Price in guilders <input type="number" name="price" min="1" max="1000" step="0.01" inputmode="decimal" required></label>
       <label class="toggle"><input type="checkbox" name="alcohol"><span><b>Contains alcohol</b><small>Customers confirm they are 18 or older</small></span></label>
       <div><button class="btn-s is-gold" type="submit">Add dish</button></div>
     </form></section>`;

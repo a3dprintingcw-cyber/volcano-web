@@ -26,12 +26,12 @@ let optionId = 0;
 menu.forEach((cat, ci) => {
   const catId = ci + 1;
   out.push(
-    `INSERT INTO categories (id, slug, name, note, sort) VALUES (${catId}, ${q(cat.slug)}, ${q(cat.name)}, ${q(cat.note || '')}, ${ci});`
+    `INSERT INTO categories (id, slug, name, note, sort) VALUES (${catId}, ${q(cat.slug)}, ${q(cat.name)}, ${q(cat.note || '')}, ${cat.sort ?? ci});`
   );
   cat.items.forEach((item, ii) => {
     itemId += 1;
     out.push(
-      `INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort) VALUES (${itemId}, ${catId}, ${q(item.name)}, ${q(item.desc || '')}, ${cents(item.price || 0)}, ${q(item.image || '')}, ${item.alcohol ? 1 : 0}, 1, ${ii});`
+      `INSERT INTO items (id, category_id, name, description, price_cents, image, alcohol, available, sort, days, ends_on) VALUES (${itemId}, ${catId}, ${q(item.name)}, ${q(item.desc || '')}, ${cents(item.price || 0)}, ${q(item.image || '')}, ${item.alcohol ? 1 : 0}, 1, ${ii}, ${q(item.days || '')}, ${q(item.endsOn || '')});`
     );
     (item.groups || []).forEach((group, gi) => {
       groupId += 1;

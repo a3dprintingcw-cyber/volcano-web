@@ -73,3 +73,17 @@ test('"closed today" stops orders for that one day only', () => {
   assert.match(tuesday.message, /tomorrow at 6 PM/);
   assert.equal(availability(closed, at('2026-10-07T19:00:00')).can_order, true, 'open again the next day');
 });
+
+import { shownToday as shown, describeSpecial } from '../src/hours.js';
+test('day specials show only on their weekday and until their last day', () => {
+  const tue = { weekday: 2, date: '2026-12-08' };
+  assert.equal(shown('', '', tue), true);
+  assert.equal(shown('2', '', tue), true);
+  assert.equal(shown('3', '', tue), false);
+  assert.equal(shown('0,2', '', tue), true);
+  assert.equal(shown('', '2026-12-30', tue), true);
+  assert.equal(shown('', '2026-12-30', { weekday: 3, date: '2026-12-30' }), true);
+  assert.equal(shown('', '2026-12-30', { weekday: 4, date: '2026-12-31' }), false);
+  assert.equal(describeSpecial('2', ''), 'Tuesdays only');
+  assert.equal(describeSpecial('', '2026-12-30'), 'until 30 Dec 2026');
+});
