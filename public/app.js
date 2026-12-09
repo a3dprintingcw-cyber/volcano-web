@@ -210,11 +210,8 @@ function renderSection() {
     <section class="section">
       <h2>${esc(cat.name)}</h2>
       ${cat.note ? `<p class="section-note">${esc(cat.note)}</p>` : ''}
-      ${
-        isSpecialsSection(cat)
-          ? `<div class="specials">${cat.items.map((item) => specialCard(item)).join('')}</div>${comingUp()}`
-          : `<ul class="items">${cat.items.map(itemRow).join('')}</ul>`
-      }
+      <ul class="items">${cat.items.map(itemRow).join('')}</ul>
+      ${isSpecialsSection(cat) ? comingUp() : ''}
     </section>`;
   tickSpecials();
   // Keep the open tab in view inside the tab bar, without moving the page.
