@@ -69,7 +69,7 @@ def connect(address, tries=4):
 def send_to_printer(address, data):
     """Sends raw printer bytes. Raises OSError when the printer cannot be reached."""
     with connect(address) as s:
-        s.settimeout(8)
+        s.settimeout(25)  # a long receipt on slow Wi-Fi: giving up halfway would print it twice
         s.sendall(data)
         # Tell the printer we are done, then give it a moment to take everything in.
         try:
@@ -90,6 +90,25 @@ def printer_up(address):
 
 
 PIDFILE = os.path.join(HOME, '.printbox.pid')
+IDFILE = os.path.join(HOME, '.printbox.id')
+
+
+def box_id():
+    """A name for this phone, made once. The website hands each ticket to one phone at a time,
+    so two phones set up for the same printer do not both print it."""
+    try:
+        value = open(IDFILE).read().strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    value = os.urandom(6).hex()
+    try:
+        with open(IDFILE, 'w') as f:
+            f.write(value)
+    except OSError:
+        pass
+    return value
 
 
 def only_one(take_over=False):
@@ -153,6 +172,7 @@ class Venue:
 
     def __init__(self, url):
         self.url = url
+        self.box = box_id()
         self.name = ''
         self.printer_ok = True
         self.last_check = 0.0
@@ -167,7 +187,7 @@ class Venue:
     def step(self):
         """Asks for one ticket and prints it. Returns True when something was printed."""
         try:
-            job = call(self.url + ('' if self.printer_ok else '?printer=down'))
+            job = call(f"{self.url}?box={self.box}" + ('' if self.printer_ok else '&printer=down'))
         except (urllib.error.URLError, OSError, ValueError) as err:
             self.say(f'Cannot reach the website ({err}). Trying again.')
             return False
@@ -179,6 +199,9 @@ class Venue:
             return False
 
         token = job.get('token')
+        if job.get('busy'):
+            self.say('Another phone is printing for this printer too. Only one phone should: remove the link from the other one.')
+            return False
         if not token:
             if time.time() - self.last_check > 60:
                 self.last_check = time.time()
