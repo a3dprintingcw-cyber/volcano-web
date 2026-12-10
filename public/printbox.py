@@ -24,7 +24,8 @@ import urllib.request
 HOME = os.path.expanduser('~')
 CONFIG = os.path.join(HOME, '.printbox')
 PORT = 9100
-AGENT = 'VolcanoPrintBox/1'
+AGENT = 'VolcanoPrintBox/2'
+UPDATE_EVERY = 30 * 60  # seconds between checks for a newer copy of this program on the website
 
 
 def log(text):
@@ -53,15 +54,27 @@ def call(url, body=None, timeout=20):
         return json.loads(res.read().decode() or '{}')
 
 
+def connect(address, tries=4):
+    """The printer takes one connection at a time and says no while it is still busy with the
+    last ticket, so a refusal is tried again a few times before it counts as not reachable."""
+    for attempt in range(tries):
+        try:
+            return socket.create_connection((address, PORT), timeout=8)
+        except OSError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(2)
+
+
 def send_to_printer(address, data):
     """Sends raw printer bytes. Raises OSError when the printer cannot be reached."""
-    with socket.create_connection((address, PORT), timeout=8) as s:
-        s.settimeout(8)
+    with connect(address) as s:
+        s.settimeout(25)  # a long receipt on slow Wi-Fi: giving up halfway would print it twice
         s.sendall(data)
         # Tell the printer we are done, then give it a moment to take everything in.
         try:
             s.shutdown(socket.SHUT_WR)
-            s.settimeout(2)
+            s.settimeout(4)
             while s.recv(1024):
                 pass
         except OSError:
@@ -77,6 +90,25 @@ def printer_up(address):
 
 
 PIDFILE = os.path.join(HOME, '.printbox.pid')
+IDFILE = os.path.join(HOME, '.printbox.id')
+
+
+def box_id():
+    """A name for this phone, made once. The website hands each ticket to one phone at a time,
+    so two phones set up for the same printer do not both print it."""
+    try:
+        value = open(IDFILE).read().strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    value = os.urandom(6).hex()
+    try:
+        with open(IDFILE, 'w') as f:
+            f.write(value)
+    except OSError:
+        pass
+    return value
 
 
 def only_one(take_over=False):
@@ -140,6 +172,7 @@ class Venue:
 
     def __init__(self, url):
         self.url = url
+        self.box = box_id()
         self.name = ''
         self.printer_ok = True
         self.last_check = 0.0
@@ -154,7 +187,7 @@ class Venue:
     def step(self):
         """Asks for one ticket and prints it. Returns True when something was printed."""
         try:
-            job = call(self.url + ('' if self.printer_ok else '?printer=down'))
+            job = call(f"{self.url}?box={self.box}" + ('' if self.printer_ok else '&printer=down'))
         except (urllib.error.URLError, OSError, ValueError) as err:
             self.say(f'Cannot reach the website ({err}). Trying again.')
             return False
@@ -166,6 +199,9 @@ class Venue:
             return False
 
         token = job.get('token')
+        if job.get('busy'):
+            self.say('Another phone is printing for this printer too. Only one phone should: remove the link from the other one.')
+            return False
         if not token:
             if time.time() - self.last_check > 60:
                 self.last_check = time.time()
@@ -187,7 +223,8 @@ class Venue:
             self.printer_ok = True
             self.last_printed = token
             self.said = None
-            log(f"{self.name + ': ' if self.name else ''}Printed {'receipt' if job.get('kind') == 'r' else 'kitchen ticket'} for order {job.get('number')}.")
+            placed = f" (ordered {job['placed']})" if job.get('placed') else ''
+            log(f"{self.name + ': ' if self.name else ''}Printed {'receipt' if job.get('kind') == 'r' else 'kitchen ticket'} for order {job.get('number')}{placed}.")
 
         # Tell the website it printed. If this fails, the same token comes back and is not printed twice.
         try:
@@ -195,6 +232,27 @@ class Venue:
         except (urllib.error.URLError, OSError, ValueError):
             pass
         return True
+
+
+def update_self(urls):
+    """Fetches this program from the website again. When it has changed, the new copy takes over,
+    so a fix reaches the kitchen phone without anyone typing on it."""
+    me = os.path.abspath(__file__)
+    try:
+        site = urls[0].split('/api/')[0]
+        req = urllib.request.Request(site + '/printbox.py', headers={'User-Agent': AGENT})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            new = res.read()
+        if b'Volcano kitchen print box' not in new or new == open(me, 'rb').read():
+            return
+        compile(new, 'printbox.py', 'exec')  # never swap in a broken copy
+        with open(me + '.new', 'wb') as f:
+            f.write(new)
+        os.replace(me + '.new', me)
+    except (urllib.error.URLError, OSError, ValueError, SyntaxError):
+        return
+    log('A newer version was downloaded. Restarting.')
+    os.execv(sys.executable, [sys.executable, me] + [a for a in sys.argv[1:] if a != '--install'])
 
 
 def main():
@@ -207,11 +265,25 @@ def main():
         subprocess.call(['termux-wake-lock'])  # keeps Android from putting us to sleep
     log(f"Volcano print box started for {len(venues)} printer{'s' if len(venues) != 1 else ''}. Leave this app open.")
 
+    last_round = time.time()
+    last_update = time.time()
     while True:
+        # A round takes a few seconds. A much longer gap means Android stopped this app for a while
+        # (battery saving), and no ticket could print in that time. Saying so makes it easy to spot.
+        gap = time.time() - last_round
+        if gap > 90:
+            log(f'This app was paused by the phone for {int(gap // 60)} min {int(gap % 60)} s. Tickets waited. '
+                'Check: Settings, Apps, Termux, Battery, Unrestricted.')
+            for venue in venues:
+                venue.said = None
+        last_round = time.time()
         printed = False
         for venue in venues:
             printed = venue.step() or printed
         if not printed:
+            if time.time() - last_update > UPDATE_EVERY:
+                last_update = time.time()
+                update_self([v.url for v in venues])  # on a restart the lock is released by itself
             time.sleep(3)
 
 

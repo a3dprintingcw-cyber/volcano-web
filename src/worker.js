@@ -5,7 +5,7 @@
 import { availability, describeHours, describeSpecial, localClock, shownToday } from './hours.js';
 import { dayReport, parseRecipients, reportEmail, reportReady, sendDueReport, sendReport } from './report.js';
 import { kitchenSubscribe, kitchenSubscribed, notificationFor, notifyKitchen, notifyOrder, validEndpoint, vapidKeys } from './push.js';
-import { handleCloudPrnt, localJob, markPrinted, noteLocal, printerStatus, printing, queueReprint, setPrinting } from './cloudprnt.js';
+import { getSetting, handleCloudPrnt, localJob, markPrinted, noteLocal, pk, printerStatus, printing, putSetting, queueReprint, setPrinting } from './cloudprnt.js';
 import { handleEpson } from './epson.js';
 import { handlePhone } from './phone.js';
 import { customerList, dashboardStats, forgetOldVisits, orderList, readRange, recordVisit } from './stats.js';
@@ -960,7 +960,17 @@ async function handleApi(request, env, url, ctx) {
     // The phone adds ?printer=down while it cannot reach the printer on the kitchen network.
     const down = url.searchParams.get('printer') === 'down';
     await noteLocal(db, venue, { ok: !down, status: down ? 'printer not reachable' : 'waiting', quiet: true });
-    return json({ ...(await localJob(db, loadOrders, await loadSettings(db, venue), venue)), mode: 'box', printer: p.address, venue });
+    const job = await localJob(db, loadOrders, await loadSettings(db, venue), venue);
+    // One ticket goes to one phone at a time. If two phones are set up for the same printer,
+    // the second one waits 30 seconds for the first to finish, instead of printing it as well.
+    if (job.token) {
+      const box = String(url.searchParams.get('box') || '').slice(0, 24);
+      const lease = await getSetting(db, pk(venue, 'box_lease'), null);
+      const held = lease && lease.token === job.token && Date.now() - lease.at < 30_000;
+      if (held && lease.box !== box) return json({ token: null, busy: true, mode: 'box', printer: p.address, venue });
+      if (!held) await putSetting(db, pk(venue, 'box_lease'), { token: job.token, box, at: Date.now() });
+    }
+    return json({ ...job, mode: 'box', printer: p.address, venue });
   }
   // The rooftop's Epson (Server Direct Print). Same secret link as the rooftop printer, other path.
   if ((match = path.match(/^\/api\/epson\/([a-f0-9]{32})$/))) {
