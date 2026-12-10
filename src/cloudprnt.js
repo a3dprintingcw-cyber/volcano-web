@@ -423,7 +423,10 @@ export async function localJob(db, loadOrders, settings, venue = 'street') {
       venue === 'rooftop'
         ? job.kind === 'r' ? receiptEscPos(order, offset) : kitchenEscPos(order, offset)
         : job.kind === 'r' ? receiptStarPrnt(order, offset) : kitchenStarPrnt(order, offset);
-    return { token, kind: job.kind, number: order.number, data: base64(bytes) };
+    // When the order came in, in local time ("20:31"): the phone's log shows it next to the print time.
+    const at = new Date((order.created_at + offset * 60) * 1000);
+    const placed = `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')}`;
+    return { token, kind: job.kind, number: order.number, placed, data: base64(bytes) };
   }
   return { token: null };
 }
