@@ -90,6 +90,7 @@ const VENUES = ['street', 'rooftop'];
 const venueOf = (value) => (value === 'rooftop' ? 'rooftop' : 'street');
 const VENUE_NAMES = { street: 'Volcano Street Food', rooftop: 'Volcano Experience' };
 // The rooftop keeps these under the settings key "rooftop" (it has its own phone number too). Everything else is shared.
+const BOX_LEASE_MS = 120_000;
 const VENUE_KEYS = ['phone', 'hours', 'prep_minutes', 'last_order_minutes_before_close', 'ordering_paused', 'paused_message', 'busy_day', 'closed_day'];
 
 // Saves one setting for one venue.
@@ -962,11 +963,12 @@ async function handleApi(request, env, url, ctx) {
     await noteLocal(db, venue, { ok: !down, status: down ? 'printer not reachable' : 'waiting', quiet: true });
     const job = await localJob(db, loadOrders, await loadSettings(db, venue), venue);
     // One ticket goes to one phone at a time. If two phones are set up for the same printer,
-    // the second one waits 30 seconds for the first to finish, instead of printing it as well.
+    // the second one waits for the first to finish, instead of printing it as well. Two minutes:
+    // a slow receipt (printer busy, retries, a minute to send) must never outlast the hold.
     if (job.token) {
       const box = String(url.searchParams.get('box') || '').slice(0, 24);
       const lease = await getSetting(db, pk(venue, 'box_lease'), null);
-      const held = lease && lease.token === job.token && Date.now() - lease.at < 30_000;
+      const held = lease && lease.token === job.token && Date.now() - lease.at < BOX_LEASE_MS;
       if (held && lease.box !== box) return json({ token: null, busy: true, mode: 'box', printer: p.address, venue });
       if (!held) await putSetting(db, pk(venue, 'box_lease'), { token: job.token, box, at: Date.now() });
     }

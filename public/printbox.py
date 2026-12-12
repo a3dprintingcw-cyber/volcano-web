@@ -24,7 +24,7 @@ import urllib.request
 HOME = os.path.expanduser('~')
 CONFIG = os.path.join(HOME, '.printbox')
 PORT = 9100
-AGENT = 'VolcanoPrintBox/2'
+AGENT = 'VolcanoPrintBox/3'
 UPDATE_EVERY = 30 * 60  # seconds between checks for a newer copy of this program on the website
 
 
@@ -66,11 +66,21 @@ def connect(address, tries=4):
             time.sleep(2)
 
 
+class PartlySent(OSError):
+    """The printer took the connection and at least part of the ticket, then stopped answering.
+    It may well have printed it already."""
+
+
 def send_to_printer(address, data):
-    """Sends raw printer bytes. Raises OSError when the printer cannot be reached."""
+    """Sends raw printer bytes. Raises OSError when the printer cannot be reached (nothing was sent),
+    or PartlySent when the connection broke while sending (the printer may have printed it)."""
     with connect(address) as s:
-        s.settimeout(25)  # a long receipt on slow Wi-Fi: giving up halfway would print it twice
-        s.sendall(data)
+        # A receipt with the logo is big and the Star takes it slowly: give it a full minute.
+        s.settimeout(60)
+        try:
+            s.sendall(data)
+        except OSError as err:
+            raise PartlySent(str(err) or 'timed out') from err
         # Tell the printer we are done, then give it a moment to take everything in.
         try:
             s.shutdown(socket.SHUT_WR)
@@ -209,9 +219,22 @@ class Venue:
             self.say('Waiting for orders.' if self.printer_ok else f'Cannot reach the printer at {address}. Is it on?')
             return False
 
+        receipt = job.get('kind') == 'r'
+        slow = False
         if token != self.last_printed:
             try:
                 send_to_printer(address, base64.b64decode(job.get('data') or ''))
+            except PartlySent as err:
+                if not receipt:
+                    # A kitchen ticket must come out, even if that means it comes out twice.
+                    self.printer_ok = False
+                    self.say(f'The printer stopped halfway through the kitchen ticket for order {job.get("number")} ({err}). Sending it again.')
+                    return False
+                # The printer most likely printed the receipt already. Sending it again is what
+                # printed receipts twice, so it counts as printed. Staff can use Print again.
+                slow = True
+                log(f"{self.name + ': ' if self.name else ''}The printer was slow with the receipt for order "
+                    f"{job.get('number')} ({err}). Not sending it again. If it did not come out, use Print again.")
             except OSError as err:
                 self.printer_ok = False
                 self.say(f'Cannot reach the printer at {address} ({err}). The ticket waits.')
@@ -224,7 +247,8 @@ class Venue:
             self.last_printed = token
             self.said = None
             placed = f" (ordered {job['placed']})" if job.get('placed') else ''
-            log(f"{self.name + ': ' if self.name else ''}Printed {'receipt' if job.get('kind') == 'r' else 'kitchen ticket'} for order {job.get('number')}{placed}.")
+            if not slow:
+                log(f"{self.name + ': ' if self.name else ''}Printed {'receipt' if receipt else 'kitchen ticket'} for order {job.get('number')}{placed}.")
 
         # Tell the website it printed. If this fails, the same token comes back and is not printed twice.
         try:
